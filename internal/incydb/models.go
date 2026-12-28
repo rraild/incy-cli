@@ -27,4 +27,6 @@ type Subscription struct {
 	// Traffic and expiry reported by the provider, stored as bytes and a
 	// unix timestamp (seconds or milliseconds; 0 means unknown/unlimited).
 	Upload, Download, Total, Expire int64
+	// FallbackHosts is the provider's fallbackHostsCsv column.
+	FallbackHosts string
 }

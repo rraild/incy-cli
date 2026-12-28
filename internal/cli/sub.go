@@ -16,6 +16,9 @@ func cmdSub(args []string) (int, error) {
 	fs.Parse(args)
 	rest := fs.Args()
 
+	if len(rest) > 0 && rest[0] == "refresh" {
+		return cmdSubRefresh(rest[1:])
+	}
 	if len(rest) > 0 && rest[0] == "add" {
 		if len(rest) < 2 {
 			return 2, fmt.Errorf("usage: incy sub add <subscription-url>")

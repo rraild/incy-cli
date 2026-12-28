@@ -98,12 +98,34 @@ func (d *DB) Servers() ([]Server, error) {
 
 // Subscriptions returns all subscription cards.
 func (d *DB) Subscriptions() ([]Subscription, error) {
-	rows, err := d.db.Query(`
-		SELECT id, COALESCE(customName, name), url, serversCount, isEnabled,
-		       COALESCE(userInfoUpload, 0), COALESCE(userInfoDownload, 0),
-		       COALESCE(userInfoTotal, 0), COALESCE(userInfoExpire, 0)
+	cols, err := d.columns("subscriptions")
+	if err != nil {
+		return nil, err
+	}
+	opt := func(name, expr string) string {
+		if cols[name] {
+			return expr
+		}
+		return "''"
+	}
+	num := func(name string) string {
+		if cols[name] {
+			return "COALESCE(" + name + ", 0)"
+		}
+		return "0"
+	}
+	nameExpr := "name"
+	if cols["customName"] {
+		nameExpr = "COALESCE(customName, name)"
+	}
+	query := `
+		SELECT id, ` + nameExpr + `, url, serversCount, isEnabled,
+		       ` + num("userInfoUpload") + `, ` + num("userInfoDownload") + `,
+		       ` + num("userInfoTotal") + `, ` + num("userInfoExpire") + `,
+		       ` + opt("fallbackHostsCsv", "COALESCE(fallbackHostsCsv, '')") + `
 		FROM subscriptions
-		ORDER BY orderIndex ASC`)
+		ORDER BY orderIndex ASC`
+	rows, err := d.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -114,13 +136,34 @@ func (d *DB) Subscriptions() ([]Subscription, error) {
 		var s Subscription
 		var enabled int
 		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.ServersCount, &enabled,
-			&s.Upload, &s.Download, &s.Total, &s.Expire); err != nil {
+			&s.Upload, &s.Download, &s.Total, &s.Expire, &s.FallbackHosts); err != nil {
 			return nil, err
 		}
 		s.IsEnabled = enabled != 0
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// columns lists the columns of a table, so reads keep working against older
+// INCY schemas that lack newer optional fields.
+func (d *DB) columns(table string) (map[string]bool, error) {
+	rows, err := d.db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 func copyFile(src *os.File, dst string) error {

@@ -8,7 +8,7 @@
 2. Проверь `git status -sb`, `git log -3 --oneline` и `git remote get-url origin`. Сохрани чужие незакоммиченные правки. Прочитай [README.md](README.md) и нужные части кода по карте ниже.
 3. Если CLI уже установлен, проверь `incy-cli --version`, `incy-cli status`, `incy-cli service status` и `incy-cli route`. Статус службы `stopped` в покое нормален. Для проверки своей сборки указывай явный путь к EXE.
 4. **Не отключай активный VPN пользователя.** Если работает GUI, оставь его подключённым. Когда понадобится реальный TUN, сообщи пользователю, что именно проверять. Он сам отключит GUI, запустит CLI и сообщит результат. Не завершай процессы INCY, не останавливай штатную службу и не меняй системные маршруты вручную.
-5. Не публикуй базу, `FullConfig`, ссылки и ключи подписок, содержимое профилей, токены, личные пути и сырые логи. В версии v0.1.0 команды `sub`, `sub add` и `import` могут вывести URL или его часть. Для тестов используй вымышленные серверы и домены.
+5. Не публикуй базу, `FullConfig`, ссылки и ключи подписок, содержимое профилей, токены, личные пути и сырые логи. В версии v0.1.0 команды `sub`, `sub add` и `import` могут вывести URL или его часть; `sub refresh` маскирует URL, путь и query в ошибках и выводе. Для тестов используй вымышленные серверы и домены.
 
 ## Карта проекта
 
@@ -21,8 +21,8 @@
 | [internal/cli/match.go](internal/cli/match.go), [ls.go](internal/cli/ls.go) | `resolveServer` без запроса читает `selectedServerId`. `matchServer` ищет ID или префикс от 8 символов, точное имя, затем подстроку имени или адреса. `cmdUse` меняет выбор в Desktop. |
 | [internal/cli/on.go](internal/cli/on.go), [off.go](internal/cli/off.go), [status.go](internal/cli/status.go) | Подключение из команды и TUI сходится в `connect`. Остановка и статус учитывают службу и отдельный процесс. |
 | [internal/cli/route.go](internal/cli/route.go), [ping.go](internal/cli/ping.go), [doctor.go](internal/cli/doctor.go) | Проверка правил, измерение задержки, диагностика зависимостей. В выводе `doctor` проверь сами поля, часть ошибок выводится при коде возврата 0. |
-| [internal/incydb](internal/incydb), [internal/prefs](internal/prefs), [internal/paths](internal/paths) | `paths.Detect` находит каталоги. `incydb.Open` копирует SQLite вместе с WAL/SHM во временный каталог. `Servers` и `Subscriptions` читают копию, `Close` удаляет её. `prefs.Load`, `View` и `SetString` работают с настройками Desktop. Сохраняй неизвестные поля. |
-| [internal/cli/sub.go](internal/cli/sub.go), [importcmd.go](internal/cli/importcmd.go), [internal/deep](internal/deep) | Список подписок из БД. Добавление и импорт вызывают `deep.Open` и передают ссылку Desktop через схему `incy://`. Самостоятельной синхронизации подписок пока нет. |
+| [internal/incydb](internal/incydb), [internal/prefs](internal/prefs), [internal/paths](internal/paths) | `paths.Detect` находит каталоги. `incydb.Open` копирует SQLite вместе с WAL/SHM во временный каталог. `Servers` и `Subscriptions` читают копию (необязательные колонки старой схемы подставляются), `Close` удаляет её. [write.go](internal/incydb/write.go) — запись только для `sub refresh`: `OpenForWrite`, `Backup` через `VACUUM INTO`, `RefreshSubscriptions` одной транзакцией. `prefs.Load`, `View` и `SetString` работают с настройками Desktop. Сохраняй неизвестные поля. |
+| [internal/cli/sub.go](internal/cli/sub.go), [sub_refresh.go](internal/cli/sub_refresh.go), [importcmd.go](internal/cli/importcmd.go), [internal/deep](internal/deep), [internal/subs](internal/subs) | Список подписок из БД. Добавление и импорт вызывают `deep.Open` и передают ссылку Desktop через схему `incy://`. `sub refresh` сам скачивает и разбирает подписку (`subs.Fetch`, `subs.ParseResponse`), собирает `fullConfigJson` (`subs.BuildFullConfig`) и пишет базу после проверки, что `incy`/`incy-worker` и CLI не запущены. |
 | [internal/bridge](internal/bridge) | Взаимодействие с DLL, сборка конфигурации Xray, TUN, маршрутизация, служба и демон. Подробности ниже. |
 | [tools](tools) | `classdump` и `peexport` помогают исследовать сигнатуры JNA и экспорты DLL при несовместимости версий. Для обычной сборки их запуск не нужен. |
 
@@ -47,7 +47,8 @@ cmdOn / tuiModel.toggleConnect
 
 | Путь | Назначение |
 |---|---|
-| `%LOCALAPPDATA%\incy\incy.db` | Серверы, подписки и поле `fullConfigJson`. Исходную БД не редактируй. |
+| `%LOCALAPPDATA%\incy\incy.db` | Серверы, подписки и поле `fullConfigJson`. Исходную БД не редактируй вручную; единственная штатная запись — `sub refresh` через `incydb.OpenForWrite` при закрытом Desktop и отключённом CLI. |
+| `%LOCALAPPDATA%\incy-cli\backups\` | Резервные копии `incy-<дата-время>.db`, создаваемые `sub refresh` перед изменением базы. |
 | `%APPDATA%\incy\preferences.json` | Выбор сервера, профиля и другие настройки GUI. |
 | `%APPDATA%\incy\routing\<id>.json` | Профиль, уже загруженный и нормализованный Desktop. |
 | `%LOCALAPPDATA%\incy\geo_profiles\<каталог>\`, `%LOCALAPPDATA%\incy\geo\` | Файлы `geoip.dat` и `geosite.dat`. |
@@ -111,6 +112,7 @@ go build -trimpath -o .\dist\incy-cli-dev.exe .
 | TUN и служба | `go test ./internal/bridge -run 'TestBuildModes|TestRejectInvalidProfile|TestSplitRoutes|TestService|TestProfileApproval'`. Для установленной остановленной службы `service check` кратковременно запускает самопроверку без VPN. Она проверяет загрузку библиотек и сборку конфигураций, без проверки трафика. |
 | Реальный прокси | `.\smoke.ps1 -Incy .\dist\incy-cli-dev.exe` подключается к реальному серверу, делает внешние запросы и останавливает тестовый прокси. Запускай только при свободном CLI и согласованной сетевой проверке. |
 | Системный TUN | Пользователь сам отключает GUI, подключается в TUI, проверяет `status`, нужные сайты и отключение. После отключения проверь отсутствие маршрутов CLI. Отдельно запиши, какие проверки действительно выполнены. |
+| Подписки | `go test ./internal/subs ./internal/incydb ./internal/cli -run 'TestDecode|TestParse|TestFetch|TestSubscriptions|TestRefresh|TestBackup|TestSelectSub|TestRunSub'`. Тесты используют вымышленные ссылки и локальный `httptest`; реальную подписку не проверяй при активном GUI. |
 
 ## Git и выпуск версии
 
@@ -127,6 +129,12 @@ gh api "repos/rraild/incy-cli/commits/$sha" --jq '.commit.verification.verified'
 - [scripts/release.ps1](scripts/release.ps1) принимает `-Version vX.Y.Z` с числовыми компонентами. Скрипт проверяет модули, тесты, vet, встраивает версию и создаёт `dist/incy-cli.exe` и `dist/SHA256SUMS.txt`.
 - Только для согласованного выпуска обнови [заметки](.github/release-notes.md), проверь новый номер и целевой коммит, создай подписанный тег через `git tag -s` и отправь только этот тег. [GitHub Actions](.github/workflows/release.yml) запускается при отправке тега вида `v*.*.*`. Обычный push в main релиз не создаёт.
 - Дождись успеха задач `build` и `publish`, проверь [Releases](https://github.com/rraild/incy-cli/releases), оба файла, SHA-256 скачанного EXE и `--version`. Подпись GitHub Verified относится к коммиту или тегу. У файла EXE отдельный механизм подписи Windows.
+
+## Обновление подписки
+
+`incy-cli sub refresh [all|<n>|<id-prefix>|<name>]` в [sub_refresh.go](internal/cli/sub_refresh.go) работает без Desktop и без deeplink (в приложении нет ссылки обновления подписки). Сначала проверяются `guiRunning` (`incy.exe`, `incy-worker.exe` через Toolhelp32 в `gui_windows.go`) и `bridge.ReadStatus()` (активное подключение CLI); затем выбранные подписки скачиваются `subs.Fetch` (UA `INCY/1.0 (Desktop)`, fallback-хосты из `fallbackHostsCsv`, ошибки без пути и query) и разбираются `subs.ParseResponse` (plain/base64/gzip, префиксы `base64:`, `gzip:` и их комбинации; ссылки VLESS, Trojan, Shadowsocks без плагинов, Hysteria2/hy2, VMess, SOCKS5; JSON-конфиг отклоняется). `subs.BuildFullConfig` собирает конфигурацию в структуре Desktop (`fullConfigJson`): плоские `settings` без `servers`/`vnext`, DNS `dns_out` (`77.88.8.8`/`8.8.8.8` DoH), `hosts`, правила `geosite`/`geoip`, `direct`/`block`/`proxy`; Hysteria2 кладёт obfs в `finalmask`. Если хоть одна подписка не скачалась или не собралась, база не меняется.
+
+Перед записью `incydb.OpenForWrite(...).Backup(...)` создаёт снимок `VACUUM INTO` в `%LOCALAPPDATA%\incy-cli\backups`, затем `RefreshSubscriptions` в одной транзакции удаляет старые строки выбранных подписок и вставляет новые. Серверы сопоставляются по имени/протоколу/адресу/порту/учётным данным (запасные варианты — имя и протокол, затем имя), чтобы сохранить ID и избранное; `createdAt` переиспользуется, `latency`/`lastConnected`/`isActive` сбрасываются. Строки-группы Desktop (`"balancers"` в конфиге) заменяются отдельными серверами — это известное ограничение; Desktop-обновление подписки возвращает группы. Метаданные (`userInfo*`, `supportURL`, `webPageURL`, `announceURL`, `announce`) обновляются только при наличии непустых значений, `lastUpdated` и `serversCount` — всегда. Если установлена служба, CLI напоминает про `incy-cli service refresh`.
 
 ## Обновление клиента
 
