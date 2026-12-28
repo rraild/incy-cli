@@ -3,6 +3,7 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -21,20 +22,22 @@ const (
 	keyEnter
 	keyPing
 	keyRefresh
+	keyInstall
 	keyIgnore
 )
 
 // tuiModel is the interactive server picker's state.
 type tuiModel struct {
-	servers                 []incydb.Server
-	idx                     int     // cursor
-	scroll                  int     // first visible row
-	lat                     []int64 // 0: from database, -1: failed probe
-	connected               *bridge.Status
-	msg, busy, testURL      string
-	tun, gui, missingRoutes bool
-	probing                 int // one-based, zero when idle
-	results                 chan pingResult
+	servers                      []incydb.Server
+	idx                          int     // cursor
+	scroll                       int     // first visible row
+	lat                          []int64 // 0: from database, -1: failed probe
+	connected                    *bridge.Status
+	msg, busy, testURL           string
+	tun, gui, missingRoutes      bool
+	serviceReady, confirmInstall bool
+	probing                      int // one-based, zero when idle
+	results                      chan pingResult
 }
 
 type pingResult struct {
@@ -67,12 +70,13 @@ func cmdTUI(args []string) (int, error) {
 
 	keys := make(chan []tuiKey)
 	go func() {
+		defer close(keys)
 		for {
 			ks := readKeys()
-			keys <- ks
-			if len(ks) == 1 && ks[0] == keyQuit {
+			if ks == nil {
 				return
 			}
+			keys <- ks
 		}
 	}()
 	tick := time.NewTicker(400 * time.Millisecond)
@@ -104,9 +108,32 @@ func cmdTUI(args []string) (int, error) {
 			if m.probing > len(m.servers) {
 				m.probing = 0
 			}
-		case batch := <-keys:
+		case batch, open := <-keys:
+			if !open {
+				return 0, nil
+			}
 			for _, k := range batch {
+				if m.confirmInstall {
+					m.confirmInstall = false
+					if k == keyEnter {
+						m.busy = "Установка службы…"
+						m.render()
+						err := bridge.ServiceCommand("install", io.Discard)
+						m.busy = ""
+						m.refreshStatus()
+						if err != nil {
+							m.msg = err.Error()
+						} else {
+							m.msg = "Служба установлена · выбери сервер и нажми Enter"
+						}
+					}
+					continue
+				}
 				switch k {
+				case keyInstall:
+					if m.canInstall() {
+						m.confirmInstall = true
+					}
 				case keyQuit:
 					return 0, nil
 				case keyUp:
@@ -135,12 +162,21 @@ func cmdTUI(args []string) (int, error) {
 	}
 }
 
+func (m *tuiModel) canInstall() bool {
+	return m.tun && !m.serviceReady && m.connected == nil && len(m.servers) > 0
+}
+
 func (m *tuiModel) refreshStatus() bool {
+	installed := m.tun && bridge.ServiceInstalled()
 	st := bridge.ReadStatus()
 	gui := m.tun && bridge.AdapterUp("tun_incy")
 	missing := st != nil && st.Mode == "tun" && !bridge.TUNReady()
-	changed := gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && (st.Token != m.connected.Token || st.PID != m.connected.PID)
+	changed := installed != m.serviceReady || gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && (st.Token != m.connected.Token || st.PID != m.connected.PID)
 	m.connected, m.gui, m.missingRoutes = st, gui, missing
+	m.serviceReady = installed
+	if !m.canInstall() {
+		m.confirmInstall = false
+	}
 	if changed {
 		m.msg = ""
 	}
@@ -192,7 +228,7 @@ func readKeys() []tuiKey {
 	var buf [512]byte
 	n, err := os.Stdin.Read(buf[:])
 	if err != nil || n <= 0 {
-		return []tuiKey{keyQuit}
+		return nil
 	}
 	return parseKeys(buf[:n])
 }
@@ -222,6 +258,8 @@ func parseKeys(b []byte) []tuiKey {
 				i++
 			}
 			keys = append(keys, keyEnter)
+		case 'i', 'I':
+			keys = append(keys, keyInstall)
 		case 'p', 'P':
 			keys = append(keys, keyPing)
 		case 'r', 'R':

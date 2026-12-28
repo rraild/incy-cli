@@ -20,12 +20,12 @@ import (
 
 const serviceExe = "incy-cli-service.exe"
 
-func ServiceCommand(action string) error {
+func ServiceCommand(action string, out io.Writer) error {
 	switch action {
 	case "status":
 		s, err := openService(serviceRights)
 		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-			fmt.Println(serviceName + ": not installed")
+			fmt.Fprintln(out, serviceName+": not installed")
 			return nil
 		}
 		if err != nil {
@@ -45,7 +45,7 @@ func ServiceCommand(action string) error {
 			return err
 		}
 		state := map[svc.State]string{svc.Running: "running", svc.StartPending: "starting", svc.Stopped: "stopped", svc.StopPending: "stopping"}[st.State]
-		fmt.Printf("%s: %s (on demand), %d profiles\n", serviceName, state, len(profiles))
+		fmt.Fprintf(out, "%s: %s (on demand), %d profiles\n", serviceName, state, len(profiles))
 		return nil
 	case "check":
 		s, err := openService(serviceRights)
@@ -59,7 +59,7 @@ func ServiceCommand(action string) error {
 		if _, err := awaitService(s, svc.Stopped); err != nil {
 			return err
 		}
-		fmt.Println("Service self-test passed. No VPN started.")
+		fmt.Fprintln(out, "Service self-test passed. No VPN started.")
 		return nil
 	case "install", "refresh", "remove":
 		if !windows.GetCurrentProcessToken().IsElevated() {
@@ -68,12 +68,12 @@ func ServiceCommand(action string) error {
 				if err != nil {
 					return err
 				}
-				fmt.Printf("%d eligible profiles. Approve Windows service %s in the UAC prompt.\n", len(profiles), serviceName)
+				fmt.Fprintf(out, "%d eligible profiles. Approve Windows service %s in the UAC prompt.\n", len(profiles), serviceName)
 			}
 			if err := requestInstall(action); err != nil {
 				return err
 			}
-			return ServiceCommand("status")
+			return ServiceCommand("status", out)
 		}
 		return manageService(action)
 	default:

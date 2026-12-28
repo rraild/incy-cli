@@ -41,3 +41,24 @@ func TestKeys(t *testing.T) {
 		t.Fatal("key decoding")
 	}
 }
+
+func TestInstallAction(t *testing.T) {
+	m := tuiModel{servers: make([]incydb.Server, 1), lat: []int64{0}, tun: true}
+	if !strings.Contains(m.frame(90, 12), "i служба") || !reflect.DeepEqual(parseKeys([]byte("iI")), []tuiKey{keyInstall, keyInstall}) {
+		t.Fatal("missing install action")
+	}
+	m.confirmInstall = true
+	if !strings.Contains(m.frame(90, 12), "Esc отмена") {
+		t.Fatal("missing confirmation")
+	}
+	m.confirmInstall = false
+	m.serviceReady = true
+	if m.canInstall() || strings.Contains(m.frame(90, 12), "i служба") {
+		t.Fatal("service already installed")
+	}
+	m.serviceReady = false
+	m.tun = false
+	if m.canInstall() {
+		t.Fatal("proxy mode should not offer service installation")
+	}
+}

@@ -8,17 +8,32 @@ import (
 	"incy-cli/internal/bridge"
 )
 
+// Version is set by the release build.
+var Version = "dev"
+
 // Run dispatches one CLI invocation and returns the exit code.
 func Run(args []string) (int, error) {
 	if len(args) == 0 {
 		if isTTY() {
-			return cmdTUI(nil)
+			code, err := cmdTUI(nil)
+			if err != nil && bridge.DefaultTUN {
+				// A window opened from Explorer closes when the process exits.
+				fmt.Fprintln(os.Stderr, "Не удалось открыть incy-cli:", err)
+				fmt.Fprintln(os.Stderr, "Проверь установку INCY Desktop и добавь подписку в приложении.")
+				fmt.Fprintln(os.Stderr, "Нажми Enter для выхода.")
+				_, _ = fmt.Scanln()
+				return code, nil
+			}
+			return code, err
 		}
 		usage(os.Stdout)
 		return 0, nil
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "version", "--version", "-v":
+		fmt.Println("incy-cli", Version)
+		return 0, nil
 	case "__service":
 		if err := bridge.RunService(); err != nil {
 			return 1, err
@@ -32,7 +47,7 @@ func Run(args []string) (int, error) {
 		if len(rest) == 1 {
 			action = rest[0]
 		}
-		if err := bridge.ServiceCommand(action); err != nil {
+		if err := bridge.ServiceCommand(action, os.Stdout); err != nil {
 			return 1, err
 		}
 		return 0, nil
@@ -86,6 +101,7 @@ Usage:
   incy-cli sub                list subscriptions
   incy-cli import <data>      send a subscription to the app
   incy-cli service [action]   install, status, check, refresh, remove (Windows)
+  incy-cli --version          show the installed client version
   incy-cli doctor             check installation and runtime
 
 Match a server by id prefix, name or substring.

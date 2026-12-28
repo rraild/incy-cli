@@ -13,3 +13,5 @@
 /*.err
 /*.dat
 /incy-cli.exe
+
+/dist/

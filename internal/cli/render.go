@@ -7,7 +7,6 @@ import (
 	"unicode"
 
 	"github.com/rivo/uniseg"
-	"incy-cli/internal/bridge"
 )
 
 const (
@@ -145,6 +144,8 @@ func (m *tuiModel) frame(width, height int) string {
 	}
 	msg, style := "Выбери сервер и нажми Enter", muted
 	switch {
+	case m.confirmInstall:
+		msg, style = "Установить службу и сохранить копию профилей INCY?", warning
 	case m.busy != "":
 		msg, style = m.busy, warning
 	case m.msg != "":
@@ -157,10 +158,10 @@ func (m *tuiModel) frame(width, height int) string {
 		msg, style = "Маршруты TUN потеряны. Переподключись", warning
 	case m.connected != nil:
 		msg = fmt.Sprintf("127.0.0.1  SOCKS5 %d  HTTP %d  ·  q оставит VPN включённым", m.connected.SocksPort, m.connected.HTTPPort)
-	case m.tun && bridge.ServiceInstalled():
+	case m.tun && m.serviceReady:
 		msg = "TUN для всей системы · служба IncyCliTunnel"
 	case m.tun:
-		msg = "TUN для всей системы · Windows запросит права администратора"
+		msg = "TUN · i — установить службу для подключений без повторного UAC"
 	}
 	draw(style, " "+msg)
 	draw(muted, strings.Repeat("─", w))
@@ -177,6 +178,19 @@ func (m *tuiModel) frame(width, height int) string {
 	}
 	if uniseg.StringWidth(keys) > w {
 		keys = " ↑↓  Enter  p  r  q"
+	}
+	if m.canInstall() {
+		if uniseg.StringWidth(keys)+12 <= w {
+			keys += "   i служба"
+		} else {
+			keys = " ↑↓  Enter  i служба  p  r  q"
+		}
+		if uniseg.StringWidth(keys) > w {
+			keys = " ↑↓  Enter  i  p  r  q"
+		}
+	}
+	if m.confirmInstall {
+		keys = " Enter установить   Esc отмена"
 	}
 	draw(accent, keys)
 	// An absolute position per row and no trailing LF prevent scrolling.
