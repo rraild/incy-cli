@@ -1,0 +1,176 @@
+# incy-cli
+
+Терминальный клиент INCY для Windows. Берёт серверы из локальной базы
+INCY Desktop и запускает установленное ядро `incycore.dll`. Для подключения
+через TUI открывать окно приложения не нужно. Нужна установленная версия
+INCY с `wintun.dll`, базой серверов и геоданными.
+
+## Быстрый старт
+
+Из корня репозитория запусти `./install.ps1` в PowerShell с Go в PATH.
+Скрипт собирает программу, устанавливает её в
+`%LOCALAPPDATA%\Programs\incy-cli` и добавляет каталог в пользовательский
+PATH. Открой новый терминал и выполни `incy-cli`.
+
+1. Если в приложении INCY уже включён VPN, отключи его вручную.
+2. Выбери сервер стрелками ↑ и ↓ и нажми Enter.
+3. Подтверди запрос Windows для запуска фонового процесса TUN.
+4. Нажми `q` и проверь подключение командой `incy-cli status --ip`.
+5. Для отключения выполни `incy-cli off` или нажми Enter на активном сервере.
+
+Enter на другом сервере останавливает прежнее подключение CLI и запускает
+новое. При смене сервера есть перерыв в работе VPN. Клавиша `p` запускает
+поочерёдные замеры задержки в фоне, `r` перечитывает базу, `q` и Esc
+закрывают только интерфейс. TUI не меняет выбранный в GUI сервер.
+
+## Режимы
+
+**TUN** включён по умолчанию в Windows. CLI создаёт свой адаптер
+`incy-cli` и проверяет наличие двух маршрутов /1 для каждого из IPv4 и IPv6.
+Адаптер GUI `tun_incy` остаётся под управлением приложения. CLI не запускает
+второй TUN поверх активного VPN в GUI. Перед повторным подключением через GUI
+выполни `incy-cli off`.
+
+Настройки [TUN в Xray](https://xtls.github.io/ru/config/inbounds/tun.html)
+задаются в `internal/bridge/tun.go`. Системные запросы к виртуальному
+DNS-адресу направляются в DNS-модуль профиля. При отсутствии DNS в профиле
+используются 1.1.1.1 и 8.8.8.8. Сохраняются правила маршрутизации из
+`fullConfigJson` сервера, включая исключения `direct`. Отдельные настройки
+GUI, например kill switch и правила для приложений, CLI не переносит.
+При отключении, сбое или переключении сервера трафик может идти напрямую.
+
+**Прокси** можно выбрать через `incy-cli tui --proxy` или
+`incy-cli on --proxy`. Он работает без прав администратора и не меняет
+маршруты Windows. В этом режиме приложения должны явно использовать
+локальный прокси. Смотри адреса в `incy-cli status`, особенно когда
+порты 10808/10809 заняты приложением. CLI использует запасную пару
+20808/20809. Оба режима открывают локальные SOCKS5 и HTTP на
+127.0.0.1 без пароля.
+
+## Команды
+
+| Команда | Действие |
+|---|---|
+| `incy-cli` или `incy-cli tui` | Выбор сервера в терминале |
+| `incy-cli ls` | Серверы и сохранённая задержка |
+| `incy-cli use <сервер>` | Записать выбор в настройки INCY |
+| `incy-cli on [сервер]` | Подключить по имени, части имени или префиксу ID |
+| `incy-cli on --proxy [сервер]` | Запустить локальные прокси |
+| `incy-cli off` | Остановить только процесс подключения CLI |
+| `incy-cli status [--ip]` | Режим, адаптер, порты и по запросу внешний IP |
+| `incy-cli ping [сервер]` | При работающем демоне проверить его соединение |
+| `incy-cli sub` | Подписки |
+| `incy-cli import <данные>` | Передать подписку графическому приложению |
+| `incy-cli doctor` | Проверить установку и маршруты |
+
+В режиме TUN команда `status --ip` обращается к `https://httpbin.org/ip`
+через системную маршрутизацию, без явного прокси. В режиме прокси она
+использует HTTP-порт демона. IP относится к этому конкретному запросу.
+
+## Проверка и диагностика
+
+```powershell
+go test ./...
+go vet ./...
+go build -o incy.exe .
+.\smoke.ps1
+```
+
+`smoke.ps1` проверяет прокси с реальным сервером и требует отсутствия
+запущенного CLI-демона. Действующий TUN приложения можно оставить включённым.
+Для проверки системного TUN выполни шаги из раздела «Быстрый старт»,
+затем проверь, что после `off` маршруты CLI исчезли. При ошибке запуска
+см. `%LOCALAPPDATA%\incy-cli\daemon.log`. Файл `daemon.json` содержит
+токен управления, его не следует публиковать.
+
+## How it works
+
+### Daemon
+
+`incy-cli on` spawns a detached `incy-cli __daemon` that:
+
+1. opens the core (`bridge.Open`), sets the geo assets path, starts
+   Xray with a built config;
+2. listens on `127.0.0.1:<ephemeral>` for a JSON-line control protocol
+   (token-authenticated: `status`, `ping`, `stop`);
+3. records `daemon.json` (pid, addr, token, ports) in the state dir
+   (`%LOCALAPPDATA%\incy-cli` on Windows).
+
+`incy-cli off` sends `stop`; the daemon removes its status file and stops
+the core.
+
+### Core loading
+
+The core is a 69 MB Go c-shared library (Xray fork). Exports are
+recovered from the app's JNA bindings:
+
+```
+IncycoreInitMemory() IncycoreVersion() IncycoreSetAssetsPath(dir)
+IncycoreXrayStart(cfg) IncycoreXrayStop() IncycoreXrayIsRunning()
+IncycorePingProxy(timeout, addr, url, &ms)
+IncycorePingConfig(cfg, timeout, url, proxyAddr, &ms)
+IncycorePingConfigs(cfg, timeout, url) -> char*   (JSON result)
+IncycoreFreeString(p)
+```
+
+- **Windows**: `syscall.LoadDLL` + `FindProc` **at call time**. A cached
+  `*syscall.Proc` across calls crashes the DLL's Go runtime (nil deref
+  in the export's second asmcgocall) — FindProc per call is the fix.
+- **Unix/macOS**: cgo `dlopen`/`dlsym`, same C API.
+
+### Database
+
+Reads are done on a **copy** of `incy.db` + `-wal` + `-shm` (the GUI
+holds WAL locks), opened with `modernc.org/sqlite` (pure Go, no cgo).
+
+### Geo assets
+
+`Paths.GeoDir()` prefers the newest `geo_profiles/<hash>/` directory —
+the profile-cut `geoip.dat`/`geosite.dat` with custom categories
+(`geosite:torrent`, `geosite:win-spy`, custom `geoip:direct`, …) that
+the server configs' routing rules reference — then `geo/`, then the
+install dir.
+
+### Ping
+
+The core's probe is `IncycorePingConfig` — the same one the app uses for
+list latencies. Two paths:
+
+- **No daemon** (direct): load the core in-process, `SetAssetsPath`,
+  ping with the server's stored config. Works while the GUI tunnel is
+  up (separate process).
+- **Daemon** (tunnel up): the core is **single-instance** —
+  `PingConfig` refuses to start a second one and returns a flat
+  `10000` with `"config ping unavailable while VPN is running
+  (single-instance core)"`. So the daemon pings **through its own HTTP
+  proxy** (plain `GET` to the test URL, measured end-to-end).
+
+Traps worth knowing:
+
+- Ping configs must have **inbounds stripped** (`StripInbounds`): a
+  probe core binding the same ports as the running core (or the GUI)
+  dies with `WSAEADDRINUSE` (os error 10048) → flat 10000.
+- **Assets must be set first**, or geosite rules (`geosite:win-spy`)
+  fail to load → flat 10000. The error message comes back as the
+  function's `char*` return (only on failure).
+- `timeoutSec` is ignored by the core; 10000 is its "no result" code.
+- `incy-cli ping` while the daemon is up measures the **tunnel's** server
+  (same limitation as the app's list while connected).
+
+### Deep links
+
+`incy://` URLs for bridging to the GUI: `connect|open`, `disconnect|
+close`, `toggle`, `import/{base64}`, `add/{url}`, `routing/add`, and a
+`crypt1` variant. Used by `incy-cli import`.
+
+## Platforms
+
+Windows uses the installed INCY DLLs. Linux/macOS use cgo and local
+proxy mode. Linux runtime and macOS runtime are untested.
+
+## Tools
+
+- `tools/classdump` — class-file parser/disassembler for the app's
+  Kotlin/Compose classes (recovering the native API from JNA call
+  sites); `-disasm <filter>` and `-cp` modes.
+- `tools/peexport` — PE export dumper with thunk disassembly.

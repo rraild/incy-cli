@@ -1,0 +1,15 @@
+# build artifacts
+/incy.exe
+/incy
+/tools/*/incy-classdump*
+/tools/*/peexport*
+
+# state
+/daemon.json
+/daemon.log
+# Local notes and service data
+/HANDOFF.md
+/profiles.json
+/*.err
+/*.dat
+/incy-cli.exe

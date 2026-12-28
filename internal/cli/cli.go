@@ -1,0 +1,75 @@
+// Package cli implements the incy command surface.
+package cli
+
+import (
+	"fmt"
+	"os"
+)
+
+// Run dispatches one CLI invocation and returns the exit code.
+func Run(args []string) (int, error) {
+	if len(args) == 0 {
+		if isTTY() {
+			return cmdTUI(nil)
+		}
+		usage(os.Stdout)
+		return 0, nil
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "__daemon":
+		return runDaemon(rest)
+	case "__probe":
+		return cmdProbe(rest)
+	case "--proxy":
+		return cmdTUI(args)
+	case "tui":
+		return cmdTUI(rest)
+	case "ls", "servers":
+		return cmdLS(rest)
+	case "use":
+		return cmdUse(rest)
+	case "on", "connect":
+		return cmdOn(rest)
+	case "off", "disconnect":
+		return cmdOff(rest)
+	case "status":
+		return cmdStatus(rest)
+	case "ping":
+		return cmdPing(rest)
+	case "sub", "subs", "subscriptions":
+		return cmdSub(rest)
+	case "import":
+		return cmdImport(rest)
+	case "doctor":
+		return cmdDoctor(rest)
+	case "help", "-h", "--help":
+		usage(os.Stdout)
+		return 0, nil
+	default:
+		usage(os.Stderr)
+		return 2, fmt.Errorf("unknown command: %s", cmd)
+	}
+}
+
+func usage(w *os.File) {
+	fmt.Fprint(w, `incy-cli — terminal control for INCY VPN
+
+Usage:
+  incy-cli [tui] [--proxy]    interactive server picker (Windows defaults to TUN)
+  incy-cli ls                 list servers
+  incy-cli use <server>       change the app's selected server
+  incy-cli on [server]        connect with TUN on Windows (administrator prompt)
+  incy-cli on --proxy [name]  local SOCKS5 + HTTP only
+  incy-cli off                disconnect the CLI daemon only
+  incy-cli status [--ip]      show adapter, ports and optional public IP
+  incy-cli ping [server]      measure latency
+  incy-cli sub                list subscriptions
+  incy-cli import <data>      send a subscription to the app
+  incy-cli doctor             check installation and runtime
+
+Match a server by id prefix, name or substring.
+TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
+     r to reload, q or Esc to quit and leave the connection running.
+`)
+}
