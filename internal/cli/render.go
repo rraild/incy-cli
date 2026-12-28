@@ -140,63 +140,98 @@ func (m *tuiModel) frame(width, height int) string {
 		m.scroll = m.idx - rangeRows + 1
 	}
 
-	protoW, addrW := 0, 0
-	if w >= 48 {
-		protoW = 12
-	}
-	if w >= 78 {
-		addrW = min(40, w-57)
-	}
-	indexW := max(2, len(fmt.Sprint(count)))
-	nameW := max(1, w-indexW-13-protoW-addrW)
-	row := func(mark, star, index, name, proto, addr, lat string) string {
-		return mark + star + fmt.Sprintf("%*s  ", indexW, index) + fit(name, nameW) + fit(proto, protoW) + fit(addr, addrW) + fmt.Sprintf("%8s ", lat)
-	}
-	draw(muted, row(" ", " ", "#", "СЕРВЕР", "ПРОТОКОЛ", "АДРЕС", "ПИНГ"))
-	for j := 0; j < rangeRows; j++ {
-		rowIdx := m.scroll + j
-		if rowIdx >= count {
-			msg := ""
-			if count == 0 && j == 0 {
-				switch {
-				case len(m.servers) == 0:
-					msg = " В базе INCY нет серверов"
-				case m.query != "":
-					msg = " Ничего не найдено · Esc в поиске сбрасывает фильтр"
-				case m.onlyFav:
-					msg = " Нет избранных · f добавляет выделенный сервер"
+	if m.pickRouting {
+		draw(muted, " ПРОФИЛЬ МАРШРУТИЗАЦИИ INCY")
+		n := len(m.routingList)
+		m.routingScroll = min(max(0, m.routingScroll), max(0, n-rangeRows))
+		if m.routingPick < m.routingScroll {
+			m.routingScroll = m.routingPick
+		}
+		if m.routingPick >= m.routingScroll+rangeRows {
+			m.routingScroll = m.routingPick - rangeRows + 1
+		}
+		for j := 0; j < rangeRows; j++ {
+			k := m.routingScroll + j
+			if k >= n {
+				draw(muted, "")
+				continue
+			}
+			e := m.routingList[k]
+			mark, style := " ", ""
+			if k == m.routingPick {
+				mark, style = "›", selected
+			}
+			line := " " + mark + " " + fit(e.Name, max(1, w-6))
+			if m.routingActive(e.ID) {
+				line += "  ✓"
+			}
+			draw(style, line)
+		}
+	} else {
+		protoW, addrW := 0, 0
+		if w >= 48 {
+			protoW = 12
+		}
+		if w >= 78 {
+			addrW = min(40, w-57)
+		}
+		indexW := max(2, len(fmt.Sprint(count)))
+		nameW := max(1, w-indexW-13-protoW-addrW)
+		row := func(mark, star, index, name, proto, addr, lat string) string {
+			return mark + star + fmt.Sprintf("%*s  ", indexW, index) + fit(name, nameW) + fit(proto, protoW) + fit(addr, addrW) + fmt.Sprintf("%8s ", lat)
+		}
+		draw(muted, row(" ", " ", "#", "СЕРВЕР", "ПРОТОКОЛ", "АДРЕС", "ПИНГ"))
+		for j := 0; j < rangeRows; j++ {
+			rowIdx := m.scroll + j
+			if rowIdx >= count {
+				msg := ""
+				if count == 0 && j == 0 {
+					switch {
+					case len(m.servers) == 0:
+						msg = " В базе INCY нет серверов"
+					case m.query != "":
+						msg = " Ничего не найдено · Esc в поиске сбрасывает фильтр"
+					case m.onlyFav:
+						msg = " Нет избранных · f добавляет выделенный сервер"
+					}
+				}
+				draw(muted, msg)
+				continue
+			}
+			fi, _ := m.rowServer(rowIdx)
+			srv := m.servers[fi]
+			mark, star, style := " ", " ", ""
+			if m.fav[srv.ID] {
+				star = "★"
+			}
+			if m.connected != nil && srv.ID == m.connected.ServerID {
+				mark = "●"
+				style = green
+			}
+			if rowIdx == m.idx {
+				style = selected
+				if mark == " " {
+					mark = "›"
 				}
 			}
-			draw(muted, msg)
-			continue
-		}
-		fi, _ := m.rowServer(rowIdx)
-		srv := m.servers[fi]
-		mark, star, style := " ", " ", ""
-		if m.fav[srv.ID] {
-			star = "★"
-		}
-		if m.connected != nil && srv.ID == m.connected.ServerID {
-			mark = "●"
-			style = green
-		}
-		if rowIdx == m.idx {
-			style = selected
-			if mark == " " {
-				mark = "›"
+			ms := m.effectiveLatency(fi)
+			lat := "—"
+			if m.probing == fi+1 {
+				lat = "…"
+			} else if ms > 0 && ms < 10000 {
+				lat = fmt.Sprintf("%d ms", ms)
 			}
+			draw(style, row(mark, star, fmt.Sprint(rowIdx+1), srv.Name, srv.Protocol, fmt.Sprintf("%s:%d", srv.Address, srv.Port), lat))
 		}
-		ms := m.effectiveLatency(fi)
-		lat := "—"
-		if m.probing == fi+1 {
-			lat = "…"
-		} else if ms > 0 && ms < 10000 {
-			lat = fmt.Sprintf("%d ms", ms)
-		}
-		draw(style, row(mark, star, fmt.Sprint(rowIdx+1), srv.Name, srv.Protocol, fmt.Sprintf("%s:%d", srv.Address, srv.Port), lat))
 	}
 	msg, style := "Выбери сервер и нажми Enter", muted
 	switch {
+	case m.pickRouting:
+		if m.msg != "" {
+			msg, style = m.msg, warning
+		} else {
+			msg = " Выбери профиль маршрутизации · Enter применить"
+		}
 	case m.search:
 		msg, style = " Поиск: "+clip(m.query, max(1, w-10))+"▏", accent
 		if hint := "   Enter применить · Esc сбросить"; uniseg.StringWidth(msg)+uniseg.StringWidth(hint) <= w {
@@ -243,6 +278,9 @@ func (m *tuiModel) helpLine(w int) string {
 		}
 		return " Enter установить   Esc отмена"
 	}
+	if m.pickRouting {
+		return " Enter выбрать   Esc отмена   ↑↓ выбор"
+	}
 	if m.search {
 		return " Enter применить   Esc сбросить   ↑↓ выбор"
 	}
@@ -269,9 +307,9 @@ func (m *tuiModel) helpLine(w int) string {
 		sort = "s порядок"
 	}
 	sets := [][]string{
-		{"↑↓ выбор", "Enter " + action, "p пинг", "/ поиск", "f ★", only, sort, install, "r обновить", "q выход"},
-		{"↑↓", "Enter " + action, "p", "/", "f", "v", "s", install, "r", "q"},
-		{"↑↓", "Enter", "p", "/", "f", "v", "s", install, "q"},
+		{"↑↓ выбор", "Enter " + action, "p пинг", "/ поиск", "f ★", only, sort, "t профиль", install, "r обновить", "q выход"},
+		{"↑↓", "Enter " + action, "p", "/", "f", "v", "s", "t", install, "r", "q"},
+		{"↑↓", "Enter", "p", "/", "f", "v", "s", "t", install, "q"},
 	}
 	for _, parts := range sets {
 		var kept []string
@@ -285,5 +323,5 @@ func (m *tuiModel) helpLine(w int) string {
 			return line
 		}
 	}
-	return " ↑↓ Enter / f v s p q"
+	return " ↑↓ Enter / f v s t p q"
 }

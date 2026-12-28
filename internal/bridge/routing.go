@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"incy-cli/internal/paths"
@@ -48,14 +49,32 @@ func LoadRouting(p paths.Paths) (*RoutingProfile, error) {
 		return nil, nil
 	}
 	// Built-ins have no downloaded file. Keep their embedded server policy.
-	switch id {
-	case "default", "bypass_lan", "bypass_cn":
+	if IsBuiltinRoutingProfile(id) {
 		return nil, nil
 	}
-	if !filepath.IsLocal(id) || strings.ContainsAny(id, "/\\:") || id == "." {
+	return LoadRoutingProfile(p, id)
+}
+
+// IsBuiltinRoutingProfile reports whether id is one of the app's embedded
+// profiles, which leave the server's own policy in place.
+func IsBuiltinRoutingProfile(id string) bool {
+	switch id {
+	case "default", "bypass_lan", "bypass_cn":
+		return true
+	}
+	return false
+}
+
+func validRoutingID(id string) bool {
+	return id != "" && filepath.IsLocal(id) && !strings.ContainsAny(id, "/\\:") && id != "."
+}
+
+// LoadRoutingProfile reads and validates one downloaded profile by its ID.
+func LoadRoutingProfile(p paths.Paths, id string) (*RoutingProfile, error) {
+	if !validRoutingID(id) || IsBuiltinRoutingProfile(id) {
 		return nil, fmt.Errorf("invalid routing profile ID")
 	}
-	data, err = os.ReadFile(filepath.Join(p.PrefsDir, "routing", id+".json"))
+	data, err := os.ReadFile(filepath.Join(p.PrefsDir, "routing", id+".json"))
 	if err != nil {
 		return nil, fmt.Errorf("open selected routing profile in INCY and refresh it: %w", err)
 	}
@@ -80,6 +99,45 @@ func LoadRouting(p paths.Paths) (*RoutingProfile, error) {
 		rp.DirectIP = append(rp.DirectIP, "geoip:private")
 	}
 	return &rp, nil
+}
+
+// RoutingProfileInfo describes one downloaded routing profile for pickers.
+type RoutingProfileInfo struct {
+	ID, Name string
+}
+
+// ListRoutingProfiles returns the compatible profiles saved by Desktop in
+// PrefsDir/routing, sorted by display name. Unreadable or unsupported files
+// are skipped so a picker never offers a profile the CLI would reject.
+func ListRoutingProfiles(p paths.Paths) []RoutingProfileInfo {
+	entries, err := os.ReadDir(filepath.Join(p.PrefsDir, "routing"))
+	if err != nil {
+		return nil
+	}
+	var out []RoutingProfileInfo
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		rp, err := LoadRoutingProfile(p, id)
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSpace(rp.Name)
+		if name == "" {
+			name = id
+		}
+		out = append(out, RoutingProfileInfo{ID: id, Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		li, lj := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 // Bind service approvals to both server and policy. Cosmetic edits and

@@ -23,6 +23,9 @@ type View struct {
 	AutoConnect           bool   `json:"autoConnect"`
 	KillSwitch            bool   `json:"killSwitch"`
 	PingTestURL           string `json:"pingTestURL"`
+	// Routing profile selection owned by the app (read by bridge.LoadRouting).
+	RoutingProfilesEnabled bool   `json:"routingProfilesEnabled"`
+	SelectedProfileID      string `json:"selectedProfileId"`
 }
 
 // Load reads preferences.json. A missing file yields empty prefs, not an error.

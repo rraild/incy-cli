@@ -127,3 +127,41 @@ func TestRoutingFiles(t *testing.T) {
 		t.Fatal("accepted inconsistent geo pair")
 	}
 }
+
+func TestListRoutingProfiles(t *testing.T) {
+	p := paths.Paths{PrefsDir: t.TempDir()}
+	dir := filepath.Join(p.PrefsDir, "routing")
+	routingFile(t, filepath.Join(dir, "zeta.json"), `{"id":"zeta","name":"Zeta","globalProxy":true}`)
+	routingFile(t, filepath.Join(dir, "alpha.json"), `{"id":"alpha","name":"  Alpha  ","globalProxy":false}`)
+	routingFile(t, filepath.Join(dir, "noname.json"), `{"id":"noname","globalProxy":true}`)
+	routingFile(t, filepath.Join(dir, "broken.json"), `{"id":"broken"}`)
+	routingFile(t, filepath.Join(dir, "badjson.json"), `{`)
+	routingFile(t, filepath.Join(dir, "fake.json"), `{"id":"fake","name":"Fake","globalProxy":true,"fakeDNS":true}`)
+	routingFile(t, filepath.Join(dir, "bypass_lan.json"), `{"id":"bypass_lan","name":"Builtin","globalProxy":true}`)
+	routingFile(t, filepath.Join(dir, "notes.txt"), `ignored`)
+	got := ListRoutingProfiles(p)
+	want := []RoutingProfileInfo{
+		{ID: "alpha", Name: "Alpha"},
+		{ID: "noname", Name: "noname"},
+		{ID: "zeta", Name: "Zeta"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("profiles: %#v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("profile %d: got %#v want %#v", i, got[i], want[i])
+		}
+	}
+	if rp, err := LoadRoutingProfile(p, "zeta"); err != nil || rp.Name != "Zeta" {
+		t.Fatalf("load zeta: %#v, %v", rp, err)
+	}
+	for _, id := range []string{"", "default", "bypass_lan", "bypass_cn", "../x", "missing"} {
+		if _, err := LoadRoutingProfile(p, id); err == nil {
+			t.Fatalf("accepted id %q", id)
+		}
+	}
+	if !IsBuiltinRoutingProfile("bypass_lan") || !IsBuiltinRoutingProfile("default") || IsBuiltinRoutingProfile("alpha") {
+		t.Fatal("builtin detection")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"incy-cli/internal/bridge"
 	"incy-cli/internal/incydb"
 	"incy-cli/internal/paths"
+	"incy-cli/internal/prefs"
 )
 
 // tuiKey is one logical key press.
@@ -32,6 +33,7 @@ const (
 	keyFavorite
 	keyOnlyFavorites
 	keySort
+	keyRouting
 	keyEsc
 	keyBackspace
 	keyText // a printable rune, stored in tuiEvent.r
@@ -58,11 +60,24 @@ type tuiModel struct {
 	onlyFav                      bool
 	sortPing                     bool
 	connected                    *bridge.Status
+	dirs                         paths.Paths // app directories; overridable in tests
 	routing, msg, busy, testURL  string
+	routingOn                    bool   // a downloaded routing profile is selected
+	routingErr                   bool   // selected profile is missing or unsupported
+	routingID                    string // ID of that profile
+	pickRouting                  bool   // routing profile picker is open
+	routingList                  []routingEntry
+	routingPick, routingScroll   int
 	tun, gui, missingRoutes      bool
 	serviceReady, confirmInstall bool
 	probing                      int // one-based index into servers, zero when idle
 	results                      chan pingResult
+}
+
+// routingEntry is one choice in the routing profile picker. An empty ID
+// means "server rules": routing profiles are disabled in Desktop.
+type routingEntry struct {
+	ID, Name string
 }
 
 type pingResult struct {
@@ -178,6 +193,24 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 		}
 		return false
 	}
+	if m.pickRouting {
+		switch ev.key {
+		case keyUp:
+			m.moveRouting(-1)
+		case keyDown:
+			m.moveRouting(1)
+		case keyEnter:
+			if m.routingPick >= 0 && m.routingPick < len(m.routingList) {
+				entry := m.routingList[m.routingPick]
+				m.pickRouting = false
+				m.applyRouting(entry)
+			}
+		case keyEsc:
+			m.pickRouting = false
+			m.msg = ""
+		}
+		return false
+	}
 	if m.search {
 		switch ev.key {
 		case keyText:
@@ -250,6 +283,8 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 			} else {
 				m.msg = "Сортировка: порядок базы"
 			}
+		case keyRouting:
+			m.openRoutingPicker()
 		}
 	}
 	return false
@@ -275,6 +310,8 @@ func normalKey(r rune) tuiKey {
 		return keyOnlyFavorites
 	case 's', 'S', 'ы', 'Ы':
 		return keySort
+	case 't', 'T', 'е', 'Е':
+		return keyRouting
 	}
 	return keyIgnore
 }
@@ -297,6 +334,9 @@ func (m *tuiModel) refreshStatus() bool {
 	if !m.canManageService() {
 		m.confirmInstall = false
 	}
+	if m.connected != nil {
+		m.pickRouting = false
+	}
 	if changed {
 		m.msg = ""
 	}
@@ -318,6 +358,7 @@ func newTUI() (*tuiModel, error) {
 		lat:     make([]int64, len(servers)),
 		testURL: "https://www.gstatic.com/generate_204",
 		favPath: tuiStorePath(),
+		dirs:    paths.Detect(),
 	}
 	m.fav = loadFavorites(m.favPath)
 	selectedID := ""
@@ -622,13 +663,106 @@ func (m *tuiModel) pingAll() {
 	}(m.servers, m.testURL, m.results)
 }
 
+// appPaths returns the directories the model reads; zero paths fall back to
+// the real ones so tests that only exercise rendering need no setup.
+func (m *tuiModel) appPaths() paths.Paths {
+	if m.dirs == (paths.Paths{}) {
+		return paths.Detect()
+	}
+	return m.dirs
+}
+
 func (m *tuiModel) loadRouting() {
-	rp, err := bridge.LoadRouting(paths.Detect())
+	rp, err := bridge.LoadRouting(m.appPaths())
 	m.routing = ""
+	m.routingOn, m.routingErr, m.routingID = false, false, ""
 	if err != nil {
-		m.routing = "ошибка профиля INCY"
+		m.routing, m.routingErr = "ошибка профиля INCY", true
 	} else if rp != nil {
-		m.routing = rp.Name
+		// Built-in profiles and disabled profiles leave rp nil.
+		m.routing, m.routingOn, m.routingID = rp.Name, true, rp.ID
+	}
+}
+
+// routingActive reports whether the picker row is the current selection.
+func (m *tuiModel) routingActive(id string) bool {
+	if m.routingErr {
+		return false
+	}
+	if id == "" {
+		return !m.routingOn
+	}
+	return m.routingOn && m.routingID == id
+}
+
+func (m *tuiModel) openRoutingPicker() {
+	if m.connected != nil {
+		m.msg = "Отключи CLI, чтобы сменить профиль маршрутизации"
+		return
+	}
+	m.loadRouting()
+	if m.routingErr {
+		m.msg = "Профиль INCY: выбери другой или обнови профиль в Desktop"
+	}
+	entries := []routingEntry{{Name: "Правила сервера (профили выключены)"}}
+	for _, p := range bridge.ListRoutingProfiles(m.appPaths()) {
+		entries = append(entries, routingEntry{ID: p.ID, Name: p.Name})
+	}
+	m.routingList = entries
+	m.routingPick, m.routingScroll = 0, 0
+	for i, e := range entries {
+		if m.routingActive(e.ID) {
+			m.routingPick = i
+			break
+		}
+	}
+	m.pickRouting = true
+}
+
+func (m *tuiModel) moveRouting(d int) {
+	n := len(m.routingList)
+	if n == 0 {
+		return
+	}
+	m.routingPick = min(max(m.routingPick+d, 0), n-1)
+}
+
+// applyRouting writes the selection into Desktop's preferences.json, the
+// same place the app keeps it, preserving every other key. The profile file
+// is re-validated first so the app is never pointed at a broken profile.
+func (m *tuiModel) applyRouting(e routingEntry) {
+	p := m.appPaths()
+	pr, err := prefs.Load(p.PrefsPath())
+	if err != nil {
+		m.msg = "Профиль: " + err.Error()
+		return
+	}
+	if e.ID == "" {
+		err = pr.SetRaw("routingProfilesEnabled", []byte("false"))
+	} else {
+		if _, verr := bridge.LoadRoutingProfile(p, e.ID); verr != nil {
+			m.msg = "Профиль: " + verr.Error()
+			return
+		}
+		if err = pr.SetString("selectedProfileId", e.ID); err == nil {
+			err = pr.SetRaw("routingProfilesEnabled", []byte("true"))
+		}
+	}
+	if err != nil {
+		m.msg = "Профиль: " + err.Error()
+		return
+	}
+	m.loadRouting()
+	name := e.Name
+	if e.ID == "" {
+		name = "правила сервера"
+	}
+	m.msg = "Профиль INCY: " + name
+	if m.gui {
+		m.msg += " · GUI может перезаписать выбор"
+	}
+	if m.serviceReady {
+		m.msg += " · i → Enter обновит службу"
 	}
 }
 
