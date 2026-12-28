@@ -99,6 +99,7 @@ func TestRefreshSubscriptionsPreservesIDsAndOtherRows(t *testing.T) {
 	now := time.UnixMilli(1_800_000_000_000)
 	updates := []SubscriptionUpdate{{
 		SubscriptionID: "sub-a",
+		ReplaceGroups:  true,
 		Servers: []ServerInput{
 			{Name: "Alpha", Address: "new.example.test", Port: 443, Protocol: "VLESS", UUID: "u1", Encryption: "none", Network: "tcp", Security: "tls", FullConfig: `{"outbounds":[{"tag":"proxy"}]}`},
 			{Name: "Beta", Address: "beta.example.test", Port: 8443, Protocol: "SHADOWSOCKS", Password: "pw", Method: "aes-256-gcm", Encryption: "none", Network: "tcp", Security: "none", FullConfig: `{"outbounds":[{"tag":"proxy"}]}`},
@@ -231,7 +232,7 @@ func TestRefreshSubscriptionsOrderCollisionAndRollback(t *testing.T) {
 		{Name: "Alpha", Address: "a.example.test", Port: 443, Protocol: "VLESS", UUID: "u1", Encryption: "none", Network: "tcp", Security: "tls", FullConfig: `{}`},
 		{Name: "Beta", Address: "b.example.test", Port: 443, Protocol: "VLESS", UUID: "u2", Encryption: "none", Network: "tcp", Security: "tls", FullConfig: `{}`},
 	}
-	res, err := wdb.RefreshSubscriptions([]SubscriptionUpdate{{SubscriptionID: "sub-a", Servers: servers}}, time.UnixMilli(5))
+	res, err := wdb.RefreshSubscriptions([]SubscriptionUpdate{{SubscriptionID: "sub-a", Servers: servers, ReplaceGroups: true}}, time.UnixMilli(5))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,8 +297,8 @@ func TestBackupSnapshotIsConsistent(t *testing.T) {
 	if err := wdb.Backup(dst); err != nil {
 		t.Fatal(err)
 	}
-	if err := wdb.Backup(dst); err != nil {
-		t.Fatalf("replacing existing backup: %v", err)
+	if err := wdb.Backup(dst); err == nil {
+		t.Fatal("existing backup overwritten")
 	}
 	b, err := sql.Open("sqlite", dst)
 	if err != nil {
@@ -314,5 +315,22 @@ func TestBackupSnapshotIsConsistent(t *testing.T) {
 	var dropped string
 	if err := b.QueryRow(`SELECT id FROM servers WHERE id='drop-1'`).Scan(&dropped); err != nil || !strings.Contains(dropped, "drop") {
 		t.Fatalf("backup content: %q %v", dropped, err)
+	}
+}
+
+func TestRefreshRejectsGroupsInLiveTransaction(t *testing.T) {
+	path := newWriteTestDB(t)
+	writer, err := OpenForWrite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	updates := []SubscriptionUpdate{{SubscriptionID: "sub-a", Servers: []ServerInput{{Name: "New", Address: "new.example.test", Port: 443, Protocol: "VLESS", UUID: "test", FullConfig: `{}`}}}}
+	if _, err := writer.RefreshSubscriptions(updates, time.Now()); err == nil || !strings.Contains(err.Error(), "--replace-groups") {
+		t.Fatalf("missing guard: %v", err)
+	}
+	var count int
+	if err := writer.db.QueryRow(`SELECT COUNT(*) FROM servers WHERE id='grp-1'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("group missing: %v", err)
 	}
 }

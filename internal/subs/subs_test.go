@@ -317,3 +317,34 @@ func TestFetchFallbackAndSanitizedErrors(t *testing.T) {
 		t.Fatalf("error leaks secret URL: %v", err)
 	}
 }
+
+func TestFetchMalformedRedirectIsPrivate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://example.test/secret%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := subs.Fetch(context.Background(), subs.FetchOptions{URL: srv.URL + "/private"})
+	if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "private") {
+		t.Fatalf("redirect error: %v", err)
+	}
+}
+
+func TestFetchRejectsIncompleteListAndHidesReferer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/secret" {
+			http.Redirect(w, r, "/target", http.StatusFound)
+			return
+		}
+		if r.Referer() != "" {
+			t.Error("subscription URL sent as Referer")
+		}
+		w.WriteHeader(http.StatusPartialContent)
+		fmt.Fprintln(w, "trojan://test@example.test:443#One")
+	}))
+	defer srv.Close()
+	_, err := subs.Fetch(context.Background(), subs.FetchOptions{URL: srv.URL + "/secret?key=private"})
+	if err == nil || !strings.Contains(err.Error(), "206") {
+		t.Fatalf("incomplete subscription: %v", err)
+	}
+}

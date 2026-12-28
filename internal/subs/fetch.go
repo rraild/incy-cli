@@ -60,6 +60,19 @@ func Fetch(ctx context.Context, opts FetchOptions) (*FetchResult, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 45 * time.Second}
 	}
+	// The default Referer can contain the subscription key, even on a
+	// cross-host redirect. Keep the caller's redirect policy and timeout.
+	local := *client
+	local.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		req.Header.Del("Referer")
+		if len(via) >= 10 || (via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https") {
+			return http.ErrUseLastResponse
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		return nil
+	}
 	ua := opts.UserAgent
 	if strings.TrimSpace(ua) == "" {
 		ua = DefaultUserAgent
@@ -73,26 +86,27 @@ func Fetch(ctx context.Context, opts FetchOptions) (*FetchResult, error) {
 	for _, cand := range cands {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cand.u.String(), nil)
 		if err != nil {
-			lastErr = fmt.Errorf("%s: invalid request", safeEndpoint(cand.u))
+			lastErr = fmt.Errorf("invalid subscription request")
 			continue
 		}
 		req.Header.Set("User-Agent", ua)
 		req.Header.Set("Accept", "*/*")
 		req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
 
-		resp, err := client.Do(req)
+		resp, err := local.Do(req)
 		if err != nil {
-			lastErr = fmt.Errorf("%s: %s", safeEndpoint(cand.u), sanitizeError(err))
+			lastErr = fmt.Errorf("subscription: %s", sanitizeError(err))
 			continue
 		}
 		body, readErr := readLimited(resp.Body, limit)
 		resp.Body.Close()
 		if readErr != nil {
-			lastErr = fmt.Errorf("%s: %s", safeEndpoint(cand.u), readErr)
+			lastErr = readErr
 			continue
 		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = fmt.Errorf("%s: HTTP %d", safeEndpoint(cand.u), resp.StatusCode)
+		// A 206 response may end at a valid link and silently drop the rest.
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Range") != "" {
+			lastErr = fmt.Errorf("subscription: HTTP %d", resp.StatusCode)
 			continue
 		}
 		return &FetchResult{
@@ -142,30 +156,20 @@ func fallbackURL(base *url.URL, host string) (*url.URL, bool) {
 	return &cp, true
 }
 
-func safeEndpoint(u *url.URL) string {
-	if u == nil {
-		return "subscription"
-	}
-	if u.Host == "" {
-		return u.Scheme
-	}
-	return u.Scheme + "://" + u.Host
-}
-
-// sanitizeError strips url.Error wrappers so the secret path/query never
-// leaks into CLI messages.
+// Even the nested error can contain the entire Location header or URL.
 func sanitizeError(err error) string {
-	for i := 0; i < 8; i++ {
-		var ue *url.Error
-		if !errors.As(err, &ue) || ue.Err == nil {
-			break
-		}
-		err = ue.Err
+	var networkErr net.Error
+	var dnsErr *net.DNSError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "request cancelled"
+	case errors.As(err, &networkErr) && networkErr.Timeout():
+		return "request timed out"
+	case errors.As(err, &dnsErr):
+		return "DNS lookup failed"
+	default:
+		return "request failed; check network, TLS and redirects"
 	}
-	if err == nil {
-		return "request failed"
-	}
-	return err.Error()
 }
 
 // SplitFallbackHosts turns the provider's fallbackHostsCsv into a clean list.

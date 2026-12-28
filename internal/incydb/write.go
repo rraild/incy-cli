@@ -3,6 +3,7 @@ package incydb
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,6 +59,8 @@ type UserInfoUpdate struct {
 // its metadata. Other subscriptions and their servers are untouched.
 type SubscriptionUpdate struct {
 	SubscriptionID string
+	Source         *Subscription // original card; reject stale downloads
+	ReplaceGroups  bool
 	Servers        []ServerInput
 	UserInfo       *UserInfoUpdate
 	SupportURL     string
@@ -111,20 +114,25 @@ func (w *WDB) Backup(dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	_ = os.Remove(dst)
-	_, err := w.db.Exec("VACUUM INTO ?", dst)
+	// Reserve the name atomically. VACUUM INTO accepts an empty file.
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		return fmt.Errorf("reserve backup: %w", err)
+	}
+	if err := f.Close(); err != nil {
 		_ = os.Remove(dst)
-		esc := strings.ReplaceAll(dst, "'", "''")
-		if _, err2 := w.db.Exec("VACUUM INTO '" + esc + "'"); err2 != nil {
-			return fmt.Errorf("backup database: %w", err2)
-		}
+		return err
+	}
+	if _, err := w.db.Exec("VACUUM INTO ?", dst); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("backup database: %w", err)
 	}
 	fi, err := os.Stat(dst)
 	if err != nil {
 		return fmt.Errorf("backup database: %w", err)
 	}
 	if fi.Size() == 0 {
+		_ = os.Remove(dst)
 		return fmt.Errorf("backup database: empty snapshot")
 	}
 	return nil
@@ -161,10 +169,26 @@ func loadExisting(tx *sql.Tx, subID string) ([]existingServer, error) {
 			&r.uuid, &r.password, &cfg, &r.createdAt, &r.orderIndex); err != nil {
 			return nil, err
 		}
-		r.group = strings.Contains(cfg, `"balancers"`)
+		if cfg != "" {
+			var profile struct {
+				Routing struct {
+					Balancers []json.RawMessage
+				}
+			}
+			if json.Unmarshal([]byte(cfg), &profile) != nil {
+				return nil, fmt.Errorf("не удалось проверить конфигурацию сервера; обнови подписку в INCY Desktop")
+			}
+			r.group = len(profile.Routing.Balancers) > 0
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// PreviewSubscriptions exercises the same SQL on the disposable copy made by
+// Open. It always rolls back, even if the caller reuses the copy afterwards.
+func (d *DB) PreviewSubscriptions(updates []SubscriptionUpdate, now time.Time) ([]RefreshResult, error) {
+	return applySubscriptions(d.db, updates, now, true)
 }
 
 // RefreshSubscriptions applies all updates in one transaction. Existing
@@ -172,10 +196,14 @@ func loadExisting(tx *sql.Tx, subID string) ([]existingServer, error) {
 // favorites survive; unmatched old rows (including desktop balancer groups)
 // are removed and new rows get fresh IDs.
 func (w *WDB) RefreshSubscriptions(updates []SubscriptionUpdate, now time.Time) ([]RefreshResult, error) {
+	return applySubscriptions(w.db, updates, now, false)
+}
+
+func applySubscriptions(db *sql.DB, updates []SubscriptionUpdate, now time.Time, preview bool) ([]RefreshResult, error) {
 	if len(updates) == 0 {
 		return nil, nil
 	}
-	tx, err := w.db.Begin()
+	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -192,9 +220,33 @@ func (w *WDB) RefreshSubscriptions(updates []SubscriptionUpdate, now time.Time) 
 
 	oldBySub := make(map[string][]existingServer, len(updates))
 	for _, up := range updates {
+		if _, duplicate := oldBySub[up.SubscriptionID]; duplicate || up.SubscriptionID == "" || len(up.Servers) == 0 {
+			return nil, fmt.Errorf("invalid or duplicate subscription update")
+		}
+		if s := up.Source; s != nil {
+			var current bool
+			err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id = ? AND url = ?
+				AND isEnabled = ? AND COALESCE(lastUpdated, 0) = ? AND serversCount = ?)`,
+				up.SubscriptionID, s.URL, s.IsEnabled, s.LastUpdated, s.ServersCount).Scan(&current)
+			if err != nil {
+				return nil, err
+			}
+			if !current || s.ID != up.SubscriptionID {
+				return nil, fmt.Errorf("подписка изменилась во время загрузки; повтори обновление")
+			}
+		}
 		old, err := loadExisting(tx, up.SubscriptionID)
 		if err != nil {
 			return nil, err
+		}
+		// Check again inside the live transaction: a group could have been
+		// created after the preview, while the provider was responding.
+		if !preview && !up.ReplaceGroups {
+			for _, row := range old {
+				if row.group {
+					return nil, fmt.Errorf("для замены групп Desktop требуется --replace-groups")
+				}
+			}
 		}
 		oldBySub[up.SubscriptionID] = old
 	}
@@ -283,6 +335,9 @@ func (w *WDB) RefreshSubscriptions(updates []SubscriptionUpdate, now time.Time) 
 		results = append(results, res)
 	}
 
+	if preview {
+		return results, tx.Rollback()
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -416,7 +471,7 @@ func insertServer(tx *sql.Tx, cols map[string]bool, in ServerInput, id string, c
 	}
 	query := "INSERT INTO servers (" + strings.Join(names, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
 	if _, err := tx.Exec(query, args...); err != nil {
-		return fmt.Errorf("insert server %q: %w", in.Name, err)
+		return fmt.Errorf("insert server: %w", err)
 	}
 	return nil
 }

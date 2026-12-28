@@ -103,10 +103,12 @@ Usage:
   incy-cli route [domain]    show the INCY routing profile or test a domain offline
   incy-cli status [--ip]      show adapter, ports and optional public IP
   incy-cli ping [server]      measure latency
-  incy-cli sub                list subscriptions
+  incy-cli sub                list subscriptions with short IDs
+  incy-cli sub add <url>      send a subscription to INCY Desktop
   incy-cli sub refresh [all|<n>|<id-prefix>|<name>]
+                       [--dry-run] [--replace-groups] [--allow-partial]
                               update servers and quota from the provider
-                              (close INCY Desktop and incy-cli first; default: all enabled)
+                              (close Desktop and disconnect CLI first; default: all enabled)
   incy-cli import <data>      send a subscription to the app
   incy-cli service [action]   install, status, check, refresh, remove (Windows)
   incy-cli --version          show the installed client version
@@ -120,8 +122,8 @@ TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
      / search, f favorite, v only favorites, s sort by ping,
      t routing profile (also changes the selection in INCY Desktop).
      While connected: live TUN speed, uptime, and subscription traffic/expiry.
-Subscriptions: sub refresh replaces server rows of the selected subscription
-     with individual servers parsed from its link list; routing groups/balancers
-     are restored only by refreshing the subscription in INCY Desktop.
+Subscriptions: sub refresh --dry-run downloads and previews changes on a copy.
+     --replace-groups permits removing Desktop balancers; --allow-partial
+     permits skipping invalid or unsupported links. Both are opt-in.
 `)
 }

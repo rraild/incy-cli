@@ -11,19 +11,14 @@ import (
 // cmdImport pushes a config or link into the GUI app via a deep link.
 func cmdImport(args []string) (int, error) {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
-	fs.Parse(args)
-	if fs.NArg() == 0 {
-		return 2, fmt.Errorf("usage: incy import <subscription-url|server-link|base64>")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		return 2, fmt.Errorf("usage: incy-cli import <subscription-url|server-link|base64>")
 	}
 	data := strings.TrimSpace(fs.Arg(0))
 	link := "incy://import/" + data
 	if err := deep.Open(link); err != nil {
-		return 1, err
+		return 1, fmt.Errorf("не удалось передать данные в INCY Desktop")
 	}
-	preview := data
-	if len(preview) > 72 {
-		preview = preview[:69] + "..."
-	}
-	fmt.Printf("imported via the INCY app: %s\n", preview)
+	fmt.Println("Данные переданы в INCY Desktop.")
 	return 0, nil
 }

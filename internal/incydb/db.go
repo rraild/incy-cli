@@ -122,9 +122,9 @@ func (d *DB) Subscriptions() ([]Subscription, error) {
 		SELECT id, ` + nameExpr + `, url, serversCount, isEnabled,
 		       ` + num("userInfoUpload") + `, ` + num("userInfoDownload") + `,
 		       ` + num("userInfoTotal") + `, ` + num("userInfoExpire") + `,
-		       ` + opt("fallbackHostsCsv", "COALESCE(fallbackHostsCsv, '')") + `
+		       ` + opt("fallbackHostsCsv", "COALESCE(fallbackHostsCsv, '')") + `, ` + num("lastUpdated") + `
 		FROM subscriptions
-		ORDER BY orderIndex ASC`
+		ORDER BY orderIndex ASC, id ASC`
 	rows, err := d.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ func (d *DB) Subscriptions() ([]Subscription, error) {
 		var s Subscription
 		var enabled int
 		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.ServersCount, &enabled,
-			&s.Upload, &s.Download, &s.Total, &s.Expire, &s.FallbackHosts); err != nil {
+			&s.Upload, &s.Download, &s.Total, &s.Expire, &s.FallbackHosts, &s.LastUpdated); err != nil {
 			return nil, err
 		}
 		s.IsEnabled = enabled != 0

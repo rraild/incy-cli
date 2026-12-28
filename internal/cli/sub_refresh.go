@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +18,17 @@ import (
 	"incy-cli/internal/subs"
 )
 
-const subRefreshUsage = "usage: incy-cli sub refresh [all|<n>|<id-prefix>|<name>]"
+const subRefreshUsage = `usage: incy-cli sub refresh [all|<n>|<id-prefix>|<name>] [--dry-run] [--replace-groups] [--allow-partial]
+  --dry-run         скачать подписку и показать изменения на временной копии базы
+  --replace-groups  разрешить замену групп Desktop отдельными серверами
+  --allow-partial   разрешить обновление с пропуском неподдерживаемых или повреждённых ссылок`
+
+type refreshOptions struct {
+	dryRun, replaceGroups, allowPartial bool
+}
 
 type subRefreshEnv struct {
+	refreshOptions
 	dbPath           string
 	backupDir        string
 	fetch            func(ctx context.Context, rawURL string, fallbackHosts []string) (*subs.FetchResult, error)
@@ -51,24 +60,45 @@ func defaultSubFetcher(ctx context.Context, rawURL string, fallbackHosts []strin
 }
 
 func cmdSubRefresh(args []string) (int, error) {
-	if len(args) > 1 {
-		return 2, fmt.Errorf(subRefreshUsage)
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Println(subRefreshUsage)
+		return 0, nil
 	}
-	selector := "all"
-	if len(args) == 1 {
-		if args[0] == "-h" || args[0] == "--help" {
-			fmt.Println(subRefreshUsage)
-			return 0, nil
-		}
-		if strings.HasPrefix(args[0], "-") {
-			return 2, fmt.Errorf(subRefreshUsage)
-		}
-		selector = args[0]
+	selector, opts, err := parseRefreshArgs(args)
+	if err != nil {
+		return 2, err
 	}
-	if err := runSubRefresh(defaultSubRefreshEnv(), selector); err != nil {
+	env := defaultSubRefreshEnv()
+	env.refreshOptions = opts
+	if err := runSubRefresh(env, selector); err != nil {
 		return 1, err
 	}
 	return 0, nil
+}
+
+func parseRefreshArgs(args []string) (string, refreshOptions, error) {
+	var opts refreshOptions
+	var selector string
+	for _, arg := range args {
+		switch arg {
+		case "--dry-run":
+			opts.dryRun = true
+		case "--replace-groups":
+			opts.replaceGroups = true
+		case "--allow-partial":
+			opts.allowPartial = true
+		default:
+			arg = strings.TrimSpace(arg)
+			if selector != "" || arg == "" || arg == "#" || strings.HasPrefix(arg, "-") || strings.Contains(arg, "://") {
+				return "", opts, errors.New(subRefreshUsage)
+			}
+			selector = arg
+		}
+	}
+	if selector == "" {
+		selector = "all"
+	}
+	return selector, opts, nil
 }
 
 // runSubRefresh fetches every selected subscription first, then updates the
@@ -104,8 +134,8 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 	if err != nil {
 		return err
 	}
+	defer db.Close()
 	allSubs, err := db.Subscriptions()
-	db.Close()
 	if err != nil {
 		return err
 	}
@@ -114,39 +144,71 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 		return err
 	}
 
-	type pending struct {
-		sub     incydb.Subscription
-		update  incydb.SubscriptionUpdate
-		skipped int
-		reasons map[string]int
-	}
-	var batch []pending
 	var updates []incydb.SubscriptionUpdate
 	var failures []string
-	for _, s := range targets {
-		fmt.Fprintf(env.out, "Обновляю «%s»...\n", s.Name)
+	partial := false
+	for i := range targets {
+		s := &targets[i]
+		name := subLabel(s.Name)
+		fmt.Fprintf(env.out, "Загружаю «%s»...\n", name)
 		ctx, cancel := context.WithTimeout(context.Background(), env.timeout)
 		res, err := env.fetch(ctx, s.URL, subs.SplitFallbackHosts(s.FallbackHosts))
 		cancel()
 		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: %v", s.Name, err))
+			failures = append(failures, fmt.Sprintf("«%s»: %v", name, err))
 			continue
 		}
 		parsed, err := subs.ParseResponse(res.Body, res.Headers)
 		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: %v", s.Name, err))
+			failures = append(failures, fmt.Sprintf("«%s»: %v", name, err))
 			continue
 		}
 		upd, err := buildSubscriptionUpdate(s.ID, parsed)
 		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: %v", s.Name, err))
+			failures = append(failures, fmt.Sprintf("«%s»: не удалось собрать конфигурацию", name))
 			continue
 		}
-		batch = append(batch, pending{sub: s, update: upd, skipped: parsed.Skipped, reasons: parsed.SkippedBy})
+		if parsed.Skipped > 0 {
+			partial = true
+			fmt.Fprintf(env.out, "  пропущено ссылок: %d (%s)\n", parsed.Skipped, formatSkipReasons(parsed.SkippedBy))
+		}
+		upd.Source = s
+		upd.ReplaceGroups = env.replaceGroups
 		updates = append(updates, upd)
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("обновление отменено, база не изменена: %s", strings.Join(failures, "; "))
+	}
+
+	now := env.now()
+	preview, err := db.PreviewSubscriptions(updates, now)
+	if err != nil {
+		return fmt.Errorf("проверка на копии базы: %w", err)
+	}
+	groups := 0
+	for _, r := range preview {
+		groups += r.GroupsRemoved
+	}
+	var required []string
+	if groups > 0 && !env.replaceGroups {
+		required = append(required, "--replace-groups")
+	}
+	if partial && !env.allowPartial {
+		required = append(required, "--allow-partial")
+	}
+	if env.dryRun || len(required) > 0 {
+		fmt.Fprintln(env.out, "Предпросмотр: база не изменена. При записи:")
+		for i, r := range preview {
+			fmt.Fprintf(env.out, "«%s»: добавить %d, обновить %d, удалить %d (из них групп Desktop: %d)\n",
+				subLabel(targets[i].Name), r.Added, r.Updated, r.Removed, r.GroupsRemoved)
+		}
+		if len(required) > 0 {
+			fmt.Fprintf(env.out, "Для записи с этими изменениями нужны флаги: %s\n", strings.Join(required, " "))
+		}
+		if env.dryRun {
+			return nil
+		}
+		return fmt.Errorf("обновление отменено: требуется подтверждение (%s)", strings.Join(required, " "))
 	}
 
 	// The desktop app may have been started while the network request was in
@@ -161,9 +223,12 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 	}
 	defer wdb.Close()
 
-	now := env.now()
-	backup := uniqueBackupPath(env.backupDir, now)
-	if err := wdb.Backup(backup); err != nil {
+	backup, err := createBackup(wdb, env.backupDir, now)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(env.out, "Резервная копия базы: %s\n", filepath.Base(backup))
+	if err := refreshPrecondition(env); err != nil {
 		return err
 	}
 	results, err := wdb.RefreshSubscriptions(updates, now)
@@ -171,16 +236,10 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 		return fmt.Errorf("запись в базу: %w", err)
 	}
 
-	fmt.Fprintf(env.out, "Резервная копия базы: %s\n", backup)
 	totalGroups := 0
 	for i, res := range results {
-		p := batch[i]
 		fmt.Fprintf(env.out, "«%s»: серверов %d (новых %d, обновлено %d, удалено %d)\n",
-			p.sub.Name, res.ServersCount, res.Added, res.Updated, res.Removed)
-		if p.skipped > 0 {
-			fmt.Fprintf(env.out, "  пропущено неподдерживаемых ссылок: %d (%s)\n",
-				p.skipped, formatSkipReasons(p.reasons))
-		}
+			subLabel(targets[i].Name), res.ServersCount, res.Added, res.Updated, res.Removed)
 		totalGroups += res.GroupsRemoved
 	}
 	if totalGroups > 0 {
@@ -198,22 +257,23 @@ func refreshPrecondition(env subRefreshEnv) error {
 		return fmt.Errorf("incy-cli подключён; сначала отключи его: incy-cli off")
 	}
 	if env.guiRunning() {
-		return fmt.Errorf("INCY Desktop запущен; закрой его перед обновлением подписки")
+		return fmt.Errorf("INCY Desktop запущен или не удалось проверить процессы; закрой приложение перед обновлением подписки")
 	}
 	return nil
 }
 
-func uniqueBackupPath(dir string, now time.Time) string {
-	base := filepath.Join(dir, "incy-"+now.Format("20060102-150405")+".db")
-	if _, err := os.Stat(base); os.IsNotExist(err) {
-		return base
-	}
-	for i := 1; ; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("incy-%s-%d.db", now.Format("20060102-150405"), i))
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			return p
+func createBackup(db *incydb.WDB, dir string, now time.Time) (string, error) {
+	base := filepath.Join(dir, "incy-"+now.Format("20060102-150405"))
+	for i := 0; i < 100; i++ {
+		path := base + ".db"
+		if i > 0 {
+			path = fmt.Sprintf("%s-%d.db", base, i)
+		}
+		if err := db.Backup(path); !errors.Is(err, os.ErrExist) {
+			return path, err
 		}
 	}
+	return "", fmt.Errorf("не удалось выбрать свободное имя резервной копии")
 }
 
 func formatSkipReasons(by map[string]int) string {
@@ -246,12 +306,16 @@ func selectSubscriptions(subsList []incydb.Subscription, selector string) ([]inc
 		}
 		return out, nil
 	}
+	number := strings.HasPrefix(q, "#")
 	q = strings.TrimPrefix(q, "#")
-	if n, err := strconv.Atoi(q); err == nil {
+	if n, err := strconv.Atoi(q); err == nil && (number || len(q) < 8) {
 		if n < 1 || n > len(subsList) {
 			return nil, fmt.Errorf("нет подписки #%d (доступно 1–%d)", n, len(subsList))
 		}
 		return []incydb.Subscription{subsList[n-1]}, nil
+	}
+	if number {
+		return nil, fmt.Errorf("после # укажи номер подписки")
 	}
 	lq := strings.ToLower(q)
 	// Exact id first, then a unique long prefix.
@@ -271,27 +335,27 @@ func selectSubscriptions(subsList []incydb.Subscription, selector string) ([]inc
 			return matched, nil
 		}
 		if len(matched) > 1 {
-			return nil, fmt.Errorf("несколько подписок подходят под id %q: %s", q, formatSubCandidates(matched))
+			return nil, fmt.Errorf("несколько подписок подходят под ID: %s; укажи номер", formatSubCandidates(matched))
 		}
 	}
+	var exact, candidates []incydb.Subscription
 	for _, s := range subsList {
 		if strings.EqualFold(s.Name, q) {
-			return []incydb.Subscription{s}, nil
-		}
-	}
-	var candidates []incydb.Subscription
-	for _, s := range subsList {
-		if strings.Contains(strings.ToLower(s.Name), lq) {
+			exact = append(exact, s)
+		} else if strings.Contains(strings.ToLower(s.Name), lq) {
 			candidates = append(candidates, s)
 		}
 	}
+	if len(exact) > 0 {
+		candidates = exact
+	}
 	switch len(candidates) {
 	case 0:
-		return nil, fmt.Errorf("подписка %q не найдена", q)
+		return nil, fmt.Errorf("подписка не найдена")
 	case 1:
 		return candidates, nil
 	default:
-		return nil, fmt.Errorf("несколько подписок подходят под %q: %s", q, formatSubCandidates(candidates))
+		return nil, fmt.Errorf("найдено несколько подписок: %s; укажи номер", formatSubCandidates(candidates))
 	}
 }
 
@@ -302,7 +366,7 @@ func formatSubCandidates(list []incydb.Subscription) string {
 		if len(id) > 8 {
 			id = id[:8]
 		}
-		parts = append(parts, fmt.Sprintf("«%s» (%s)", s.Name, id))
+		parts = append(parts, fmt.Sprintf("«%s» (%s)", subLabel(s.Name), id))
 	}
 	return strings.Join(parts, ", ")
 }

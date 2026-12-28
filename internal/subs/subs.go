@@ -132,10 +132,12 @@ func ParseResponse(body []byte, headers http.Header) (Parsed, error) {
 func skipReason(err error) string {
 	msg := err.Error()
 	switch {
-	case strings.HasPrefix(msg, "unsupported protocol "):
-		return strings.Trim(strings.TrimPrefix(msg, "unsupported protocol "), `"`)
+	case msg == `unsupported scheme "wireguard"`:
+		return "wireguard"
+	case msg == `unsupported scheme "http"`:
+		return "http"
 	case strings.HasPrefix(msg, "unsupported scheme "):
-		return strings.Trim(strings.TrimPrefix(msg, "unsupported scheme "), `"`)
+		return "unsupported"
 	case strings.Contains(msg, "plugin"):
 		return "shadowsocks-plugin"
 	default:

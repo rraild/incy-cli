@@ -176,6 +176,7 @@ func TestRunSubRefreshEndToEnd(t *testing.T) {
 	var out bytes.Buffer
 	backupDir := filepath.Join(t.TempDir(), "backups")
 	env := subRefreshEnv{
+		refreshOptions:   refreshOptions{replaceGroups: true, allowPartial: true},
 		dbPath:           dbPath,
 		backupDir:        backupDir,
 		guiRunning:       func() bool { return false },
@@ -193,8 +194,8 @@ func TestRunSubRefreshEndToEnd(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"Обновляю «Provider A»", "новых 1, обновлено 1, удалено 1",
-		"пропущено неподдерживаемых ссылок: 1 (wireguard: 1)",
+		"Загружаю «Provider A»", "новых 1, обновлено 1, удалено 1",
+		"пропущено ссылок: 1 (wireguard: 1)",
 		"строки-группы/балансировщики (1)", "service refresh",
 		"Резервная копия базы: ",
 	} {
@@ -356,5 +357,133 @@ func TestRunSubRefreshRejectsUnsupportedJSON(t *testing.T) {
 	list, _ := db.Subscriptions()
 	if list[0].ServersCount != 2 {
 		t.Fatalf("subscription changed: %+v", list[0])
+	}
+}
+
+func TestRefreshPreviewAndGuards(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		ok   bool
+	}{
+		{[]string{"--dry-run", "1"}, "--replace-groups --allow-partial", true},
+		{[]string{"1", "--dry-run", "--replace-groups", "--allow-partial"}, "удалить 1", true},
+		{nil, "--replace-groups --allow-partial", false},
+		{[]string{"1", "--allow-partial"}, "--replace-groups", false},
+		{[]string{"--replace-groups", "1"}, "--allow-partial", false},
+	} {
+		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
+			selector, opts, err := parseRefreshArgs(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			env := subRefreshEnv{
+				refreshOptions: opts, dbPath: newRefreshTestDB(t), out: &out,
+				backupDir:  filepath.Join(t.TempDir(), "backups"),
+				guiRunning: func() bool { return false }, cliConnected: func() bool { return false },
+				serviceInstalled: func() bool { t.Fatal("preview reached service"); return false },
+				fetch: func(context.Context, string, []string) (*subs.FetchResult, error) {
+					return &subs.FetchResult{Body: []byte("vless://u@alpha.example.test:443#Alpha\ntopsecret://key@other.example.test")}, nil
+				},
+			}
+			before, err := os.ReadFile(env.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = runSubRefresh(env, selector)
+			if (err == nil) != tc.ok || !strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "групп Desktop: 1") || strings.Contains(out.String(), "topsecret") {
+				t.Fatalf("preview %q: %v", out.String(), err)
+			}
+			after, err := os.ReadFile(env.dbPath)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("database changed")
+			}
+			if _, err := os.Stat(env.backupDir); !os.IsNotExist(err) {
+				t.Fatal("unexpected backup")
+			}
+		})
+	}
+}
+
+func TestRefreshInvalidSelection(t *testing.T) {
+	numeric := []incydb.Subscription{{ID: "12345678-abcd", Name: "Test"}}
+	if match, err := selectSubscriptions(numeric, "12345678"); err != nil || len(match) != 1 {
+		t.Fatalf("numeric ID: %v", err)
+	}
+	for _, args := range [][]string{{""}, {"#"}, {"1", "2"}, {"--dryrun"}, {"https://example.test/secret"}} {
+		if _, _, err := parseRefreshArgs(args); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("bad selector: %v", err)
+		}
+	}
+	list := []incydb.Subscription{{Name: "Test", ID: "11111111-abc"}, {Name: "test", ID: "22222222-abc"}}
+	if _, err := selectSubscriptions(list, "TEST"); err == nil {
+		t.Fatal("duplicate name selected")
+	}
+}
+
+func TestSubscriptionsListRedaction(t *testing.T) {
+	var out bytes.Buffer
+	const link = "https://example.test/secret?token=private"
+	if err := listSubscriptions(&out, []incydb.Subscription{{ID: "abcdef12-3456", Name: link, URL: link}, {Name: "test\x1b[31m", URL: link}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "abcdef12") || strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "\x1b") {
+		t.Fatalf("list: %q", out.String())
+	}
+}
+
+func TestRefreshRechecksBeforeWrite(t *testing.T) {
+	for _, mode := range []string{"changed-url", "desktop-started", "backup-failed", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			path := newRefreshTestDB(t)
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			if _, err := raw.Exec(`UPDATE servers SET fullConfigJson='{"routing":{"balancers":[]}}' WHERE id='grp-1'`); err != nil {
+				t.Fatal(err)
+			}
+			started := false
+			env := subRefreshEnv{
+				dbPath: path, backupDir: filepath.Join(t.TempDir(), "backups"),
+				guiRunning: func() bool { return started }, cliConnected: func() bool { return false },
+				serviceInstalled: func() bool { return false },
+				now:              func() time.Time { return time.Unix(1, 0) },
+				fetch: func(context.Context, string, []string) (*subs.FetchResult, error) {
+					if mode == "changed-url" {
+						if _, err := raw.Exec(`UPDATE subscriptions SET url='https://example.test/new' WHERE id='sub-a'`); err != nil {
+							t.Fatal(err)
+						}
+					}
+					started = mode == "desktop-started"
+					return &subs.FetchResult{Body: []byte("trojan://test@new.example.test:443#New")}, nil
+				},
+			}
+			if mode == "backup-failed" {
+				env.backupDir = path
+			}
+			err = runSubRefresh(env, "1")
+			if (err == nil) != (mode == "success") {
+				t.Fatalf("refresh: %v", err)
+			}
+			var count int
+			if err := raw.QueryRow(`SELECT COUNT(*) FROM servers WHERE name='New'`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if (count == 1) != (mode == "success") {
+				t.Fatalf("new rows: %d", count)
+			}
+			if mode == "success" {
+				if err := runSubRefresh(env, "1"); err != nil {
+					t.Fatal(err)
+				}
+				files, err := os.ReadDir(env.backupDir)
+				if err != nil || len(files) != 2 {
+					t.Fatalf("backup collision: %d %v", len(files), err)
+				}
+			}
+		})
 	}
 }

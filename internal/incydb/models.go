@@ -29,4 +29,5 @@ type Subscription struct {
 	Upload, Download, Total, Expire int64
 	// FallbackHosts is the provider's fallbackHostsCsv column.
 	FallbackHosts string
+	LastUpdated   int64 // Unix milliseconds; zero for schemas without this column
 }
