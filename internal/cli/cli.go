@@ -79,6 +79,8 @@ func Run(args []string) (int, error) {
 		return cmdImport(rest)
 	case "doctor":
 		return cmdDoctor(rest)
+	case "update":
+		return cmdUpdate(rest)
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 		return 0, nil
@@ -105,6 +107,8 @@ Usage:
   incy-cli import <data>      send a subscription to the app
   incy-cli service [action]   install, status, check, refresh, remove (Windows)
   incy-cli --version          show the installed client version
+  incy-cli update [--install|--rollback]
+                              check GitHub Releases, verify SHA-256 and update this EXE
   incy-cli doctor             check installation and runtime
 
 Match a server by id prefix, name or substring.
