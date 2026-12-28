@@ -68,6 +68,8 @@ if ($ls -match "selected") { Ok "ls: selected mark" } else { Bad "ls: selected m
 # --- 3. on -------------------------------------------------------------------
 Write-Host "`n== 3. on (daemon) ==" -ForegroundColor Cyan
 $stateFile = "$env:LOCALAPPDATA\incy-cli\daemon.json"
+$service = Get-Service -Name IncyCliTunnel -ErrorAction SilentlyContinue
+if ($service -and $service.Status -ne "Stopped") { throw "CLI service is active. Disconnect manually before smoke tests." }
 if (Test-Path $stateFile) {
     throw "CLI daemon already present. Stop it manually before running smoke tests."
 }

@@ -32,6 +32,14 @@ func cmdPing(args []string) (int, error) {
 	}
 
 	st := bridge.ReadStatus()
+	if st != nil && st.Service {
+		ms, err := bridge.PingThroughProxy(fmt.Sprintf("127.0.0.1:%d", st.HTTPPort), testURL, *timeout)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Printf("%s  %dms (via service)\n", st.ServerName, ms)
+		return 0, nil
+	}
 	if st != nil {
 		resp, err := bridge.Send(st.Addr, st.Token, map[string]any{
 			"cmd":     "ping",

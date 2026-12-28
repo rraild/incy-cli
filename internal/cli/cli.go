@@ -4,6 +4,8 @@ package cli
 import (
 	"fmt"
 	"os"
+
+	"incy-cli/internal/bridge"
 )
 
 // Run dispatches one CLI invocation and returns the exit code.
@@ -17,6 +19,23 @@ func Run(args []string) (int, error) {
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "__service":
+		if err := bridge.RunService(); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	case "service":
+		action := "status"
+		if len(rest) > 1 {
+			return 2, fmt.Errorf("usage: incy-cli service [install|check|status|refresh|remove]")
+		}
+		if len(rest) == 1 {
+			action = rest[0]
+		}
+		if err := bridge.ServiceCommand(action); err != nil {
+			return 1, err
+		}
+		return 0, nil
 	case "__daemon":
 		return runDaemon(rest)
 	case "__probe":
@@ -59,13 +78,14 @@ Usage:
   incy-cli [tui] [--proxy]    interactive server picker (Windows defaults to TUN)
   incy-cli ls                 list servers
   incy-cli use <server>       change the app's selected server
-  incy-cli on [server]        connect with TUN on Windows (administrator prompt)
+  incy-cli on [server]        connect with TUN on Windows
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
   incy-cli off                disconnect the CLI daemon only
   incy-cli status [--ip]      show adapter, ports and optional public IP
   incy-cli ping [server]      measure latency
   incy-cli sub                list subscriptions
   incy-cli import <data>      send a subscription to the app
+  incy-cli service [action]   install, status, check, refresh, remove (Windows)
   incy-cli doctor             check installation and runtime
 
 Match a server by id prefix, name or substring.

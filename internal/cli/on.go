@@ -30,6 +30,7 @@ func cmdOn(args []string) (int, error) {
 	}
 	db.Close()
 	opts.ServerID = srv.ID
+	opts.ProfileKey = bridge.ProfileKey(srv.ID, srv.FullConfig)
 	st, err := connect(opts)
 	if err != nil {
 		return 1, err
@@ -44,6 +45,11 @@ func cmdOn(args []string) (int, error) {
 func connect(opts bridge.SpawnOpts) (*bridge.Status, error) {
 	if opts.TUN && bridge.AdapterUp("tun_incy") {
 		return nil, fmt.Errorf("INCY GUI TUN is active. Disconnect it in INCY first")
+	}
+	if opts.TUN {
+		if err := bridge.CheckProfile(opts.ProfileKey); err != nil {
+			return nil, err
+		}
 	}
 	lib, err := bridge.LocateCore(opts.CorePath)
 	if err != nil {

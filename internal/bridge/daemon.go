@@ -24,6 +24,7 @@ import (
 
 // Status is the daemon's state, persisted to StateDir/daemon.json.
 type Status struct {
+	Service     bool   `json:"-"`
 	Launch      string `json:"launch,omitempty"`
 	PID         int    `json:"pid"`
 	Addr        string `json:"addr"`
@@ -62,6 +63,9 @@ func LogPath() string { return logFilePath() }
 // ReadStatus returns the daemon status if the daemon is alive.
 // A stale file (dead pid / unreachable port) is removed and reported as nil.
 func ReadStatus() *Status {
+	if st := serviceStatus(); st != nil {
+		return st
+	}
 	data, err := os.ReadFile(statusFilePath())
 	if err != nil {
 		return nil
@@ -129,13 +133,14 @@ func PortInUse(port int) bool { return portInUse(port) }
 
 // SpawnOpts configures a daemon launch.
 type SpawnOpts struct {
-	TUN       bool
-	ServerID  string
-	SocksPort int
-	HTTPPort  int
-	CorePath  string
-	TestURL   string
-	LogLevel  string
+	ProfileKey string
+	TUN        bool
+	ServerID   string
+	SocksPort  int
+	HTTPPort   int
+	CorePath   string
+	TestURL    string
+	LogLevel   string
 }
 
 // Spawn launches the detached daemon process and waits for it to report
@@ -144,6 +149,9 @@ func Spawn(opts SpawnOpts) (*Status, error) {
 	if opts.TUN {
 		if err := CheckTUN(); err != nil {
 			return nil, err
+		}
+		if st, err := startService(opts); err != nil || st != nil {
+			return st, err
 		}
 	}
 	launch := rand.Text()
@@ -217,6 +225,9 @@ func ReportStartError(launch string, err error) {
 }
 
 func Stop(st *Status) error {
+	if st.Service {
+		return stopService(st)
+	}
 	reply, err := Send(st.Addr, st.Token, map[string]any{"cmd": "stop", "token": st.Token})
 	if err != nil {
 		return fmt.Errorf("stop daemon: %w", err)

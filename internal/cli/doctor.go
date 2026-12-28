@@ -77,6 +77,7 @@ func cmdDoctor(args []string) (int, error) {
 	if runtime.GOOS == "windows" {
 		kv("GUI TUN", fmt.Sprint(bridge.AdapterUp("tun_incy")))
 		kv("CLI TUN routes", fmt.Sprint(bridge.TUNReady()))
+		kv("CLI service", serviceMark("IncyCliTunnel"))
 		kv("GUI service", serviceMark("IncyTunnel"))
 	}
 
@@ -121,7 +122,7 @@ func portMark(port int) string {
 func serviceMark(name string) string {
 	out, err := exec.Command("sc.exe", "query", name).Output()
 	if err != nil {
-		return "query failed (permissions?)"
+		return "not installed or inaccessible"
 	}
 	if strings.Contains(string(out), "RUNNING") {
 		return "RUNNING"

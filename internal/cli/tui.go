@@ -139,7 +139,7 @@ func (m *tuiModel) refreshStatus() bool {
 	st := bridge.ReadStatus()
 	gui := m.tun && bridge.AdapterUp("tun_incy")
 	missing := st != nil && st.Mode == "tun" && !bridge.TUNReady()
-	changed := gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && st.Token != m.connected.Token
+	changed := gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && (st.Token != m.connected.Token || st.PID != m.connected.PID)
 	m.connected, m.gui, m.missingRoutes = st, gui, missing
 	if changed {
 		m.msg = ""
@@ -256,7 +256,7 @@ func (m *tuiModel) toggleConnect() {
 	srv := m.servers[m.idx]
 	m.busy = "Подключение · " + srv.Name
 	m.render()
-	_, err := connect(bridge.SpawnOpts{TUN: m.tun, ServerID: srv.ID, TestURL: m.testURL, LogLevel: "warning"})
+	_, err := connect(bridge.SpawnOpts{TUN: m.tun, ServerID: srv.ID, ProfileKey: bridge.ProfileKey(srv.ID, srv.FullConfig), TestURL: m.testURL, LogLevel: "warning"})
 	m.busy = ""
 	m.refreshStatus()
 	if err != nil {

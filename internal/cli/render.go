@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/rivo/uniseg"
+	"incy-cli/internal/bridge"
 )
 
 const (
@@ -156,6 +157,8 @@ func (m *tuiModel) frame(width, height int) string {
 		msg, style = "Маршруты TUN потеряны. Переподключись", warning
 	case m.connected != nil:
 		msg = fmt.Sprintf("127.0.0.1  SOCKS5 %d  HTTP %d  ·  q оставит VPN включённым", m.connected.SocksPort, m.connected.HTTPPort)
+	case m.tun && bridge.ServiceInstalled():
+		msg = "TUN для всей системы · служба IncyCliTunnel"
 	case m.tun:
 		msg = "TUN для всей системы · Windows запросит права администратора"
 	}
