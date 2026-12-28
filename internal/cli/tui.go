@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"incy-cli/internal/bridge"
 	"incy-cli/internal/incydb"
@@ -16,27 +20,48 @@ import (
 type tuiKey int
 
 const (
-	keyQuit tuiKey = iota
+	keyIgnore tuiKey = iota
+	keyQuit
 	keyUp
 	keyDown
 	keyEnter
 	keyPing
 	keyRefresh
 	keyInstall
-	keyIgnore
+	keySearch
+	keyFavorite
+	keyOnlyFavorites
+	keySort
+	keyEsc
+	keyBackspace
+	keyText // a printable rune, stored in tuiEvent.r
 )
+
+// tuiEvent is one decoded key press: a named key or a typed rune.
+type tuiEvent struct {
+	key tuiKey
+	r   rune
+}
 
 // tuiModel is the interactive server picker's state.
 type tuiModel struct {
 	servers                      []incydb.Server
-	idx                          int     // cursor
+	view                         []int   // indexes into servers: filtered and sorted
+	idx                          int     // cursor into view
+	lastID                       string  // last selected server, survives an empty filter
 	scroll                       int     // first visible row
-	lat                          []int64 // 0: from database, -1: failed probe
+	lat                          []int64 // indexed by servers: 0: from database, -1: failed probe
+	fav                          map[string]bool
+	favPath                      string
+	query                        string
+	search                       bool // typing into the search field
+	onlyFav                      bool
+	sortPing                     bool
 	connected                    *bridge.Status
 	routing, msg, busy, testURL  string
 	tun, gui, missingRoutes      bool
 	serviceReady, confirmInstall bool
-	probing                      int // one-based, zero when idle
+	probing                      int // one-based index into servers, zero when idle
 	results                      chan pingResult
 }
 
@@ -68,7 +93,7 @@ func cmdTUI(args []string) (int, error) {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
 
-	keys := make(chan []tuiKey)
+	keys := make(chan []tuiEvent)
 	go func() {
 		defer close(keys)
 		for {
@@ -104,6 +129,9 @@ func cmdTUI(args []string) (int, error) {
 				continue
 			}
 			m.lat[result.index] = result.ms
+			if m.sortPing {
+				m.rebuildView()
+			}
 			m.probing = result.index + 2
 			if m.probing > len(m.servers) {
 				m.probing = 0
@@ -112,60 +140,143 @@ func cmdTUI(args []string) (int, error) {
 			if !open {
 				return 0, nil
 			}
-			for _, k := range batch {
-				if m.confirmInstall {
-					m.confirmInstall = false
-					if k == keyEnter {
-						action := "install"
-						m.busy = "Установка службы…"
-						if m.serviceReady {
-							action = "refresh"
-							m.busy = "Обновление профилей…"
-						}
-						m.render()
-						err := bridge.ServiceCommand(action, io.Discard)
-						m.busy = ""
-						m.refreshStatus()
-						if err != nil {
-							m.msg = err.Error()
-						} else {
-							m.loadRouting()
-							m.msg = "Служба готова · выбери сервер и нажми Enter"
-						}
-					}
-					continue
-				}
-				switch k {
-				case keyInstall:
-					if m.canManageService() {
-						m.confirmInstall = true
-					}
-				case keyQuit:
+			for _, ev := range batch {
+				if m.handleKey(ev) {
 					return 0, nil
-				case keyUp:
-					if m.idx > 0 {
-						m.idx--
-					}
-				case keyDown:
-					if m.idx < len(m.servers)-1 {
-						m.idx++
-					}
-				case keyEnter:
-					m.toggleConnect()
-				case keyPing:
-					if m.results == nil && len(m.servers) > 0 {
-						m.pingAll()
-					}
-				case keyRefresh:
-					if m.results == nil {
-						m.reload()
-						m.refreshStatus()
-					}
 				}
 			}
 		}
 		m.render()
 	}
+}
+
+// handleKey applies one key press to the model. It returns true when the
+// TUI should close (q, Esc in the list, Ctrl+C).
+func (m *tuiModel) handleKey(ev tuiEvent) bool {
+	if ev.key == keyQuit {
+		return true
+	}
+	if m.confirmInstall {
+		m.confirmInstall = false
+		if ev.key == keyEnter {
+			action := "install"
+			m.busy = "Установка службы…"
+			if m.serviceReady {
+				action = "refresh"
+				m.busy = "Обновление профилей…"
+			}
+			m.render()
+			err := bridge.ServiceCommand(action, io.Discard)
+			m.busy = ""
+			m.refreshStatus()
+			if err != nil {
+				m.msg = err.Error()
+			} else {
+				m.loadRouting()
+				m.msg = "Служба готова · выбери сервер и нажми Enter"
+			}
+		}
+		return false
+	}
+	if m.search {
+		switch ev.key {
+		case keyText:
+			m.query += string(ev.r)
+			m.rebuildView()
+		case keyBackspace:
+			if r := []rune(m.query); len(r) > 0 {
+				m.query = string(r[:len(r)-1])
+			}
+			m.rebuildView()
+		case keyEnter:
+			m.search = false
+			if m.query != "" {
+				m.msg = fmt.Sprintf("Фильтр «%s» · найдено %d из %d", clip(m.query, 24), len(m.view), len(m.servers))
+			}
+		case keyEsc:
+			m.search = false
+			m.query = ""
+			m.rebuildView()
+		case keyUp:
+			m.move(-1)
+		case keyDown:
+			m.move(1)
+		}
+		return false
+	}
+	switch ev.key {
+	case keyEsc:
+		return true
+	case keyUp:
+		m.move(-1)
+	case keyDown:
+		m.move(1)
+	case keyEnter:
+		m.toggleConnect()
+	case keyText:
+		switch normalKey(ev.r) {
+		case keyQuit:
+			return true
+		case keyPing:
+			if m.results == nil && len(m.servers) > 0 {
+				m.pingAll()
+			}
+		case keyRefresh:
+			if m.results == nil {
+				m.reload()
+				m.refreshStatus()
+			}
+		case keyInstall:
+			if m.canManageService() {
+				m.confirmInstall = true
+			}
+		case keySearch:
+			m.search = true
+		case keyFavorite:
+			m.toggleFavorite()
+		case keyOnlyFavorites:
+			m.onlyFav = !m.onlyFav
+			m.rebuildView()
+			if m.onlyFav {
+				m.msg = "Только избранные · v показывает все"
+			} else {
+				m.msg = ""
+			}
+		case keySort:
+			m.sortPing = !m.sortPing
+			m.rebuildView()
+			if m.sortPing {
+				m.msg = "Сортировка: по пингу"
+			} else {
+				m.msg = "Сортировка: порядок базы"
+			}
+		}
+	}
+	return false
+}
+
+// normalKey maps a typed rune to a command. Latin letters and the matching
+// Russian layout keys are accepted, so hotkeys work without switching layout.
+func normalKey(r rune) tuiKey {
+	switch r {
+	case 'q', 'Q', 'й', 'Й':
+		return keyQuit
+	case 'p', 'P', 'з', 'З':
+		return keyPing
+	case 'r', 'R', 'к', 'К':
+		return keyRefresh
+	case 'i', 'I', 'ш', 'Ш':
+		return keyInstall
+	case '/':
+		return keySearch
+	case 'f', 'F', 'а', 'А':
+		return keyFavorite
+	case 'v', 'V', 'м', 'М':
+		return keyOnlyFavorites
+	case 's', 'S', 'ы', 'Ы':
+		return keySort
+	}
+	return keyIgnore
 }
 
 func (m *tuiModel) canInstall() bool {
@@ -206,35 +317,30 @@ func newTUI() (*tuiModel, error) {
 		servers: servers,
 		lat:     make([]int64, len(servers)),
 		testURL: "https://www.gstatic.com/generate_204",
+		favPath: tuiStorePath(),
 	}
+	m.fav = loadFavorites(m.favPath)
+	selectedID := ""
 	if p, err := loadPrefs(); err == nil {
 		if u := p.View().PingTestURL; u != "" {
 			m.testURL = u
 		}
-		if sel := p.View().SelectedServerID; sel != "" {
-			for i := range m.servers {
-				if m.servers[i].ID == sel {
-					m.idx = i
-				}
-			}
-		}
+		selectedID = p.View().SelectedServerID
 	}
 	m.loadRouting()
 	m.connected = bridge.ReadStatus()
-	if m.connected != nil {
-		for i, s := range m.servers {
-			if s.ID == m.connected.ServerID {
-				m.idx = i
-				break
-			}
-		}
+	m.rebuildView()
+	// Cursor follows the active connection first, then the app's selection.
+	if m.connected == nil || !m.selectByID(m.connected.ServerID) {
+		m.selectByID(selectedID)
 	}
+	m.rememberSelection()
 	return m, nil
 }
 
 // --- input ---------------------------------------------------------------
 
-func readKeys() []tuiKey {
+func readKeys() []tuiEvent {
 	var buf [512]byte
 	n, err := os.Stdin.Read(buf[:])
 	if err != nil || n <= 0 {
@@ -243,51 +349,222 @@ func readKeys() []tuiKey {
 	return parseKeys(buf[:n])
 }
 
-// parseKeys decodes a chunk of terminal bytes into logical keys. Arrow
-// keys arrive as ESC [ A / ESC [ B (virtual-terminal input).
-func parseKeys(b []byte) []tuiKey {
-	var keys []tuiKey
-	for i := 0; i < len(b); i++ {
-		switch b[i] {
-		case 0x1b:
-			if i+2 < len(b) && b[i+1] == '[' {
-				switch b[i+2] {
-				case 'A':
-					keys = append(keys, keyUp)
-				case 'B':
-					keys = append(keys, keyDown)
-				default:
-					keys = append(keys, keyIgnore)
+// parseKeys decodes a chunk of terminal bytes into events. VT sequences
+// (arrows ESC [ A / ESC [ B, cursor-mode ESC O A) become named keys; any
+// other printable rune becomes keyText so the search field can see it and
+// the model decides whether it is a command or typed text.
+func parseKeys(b []byte) []tuiEvent {
+	var evs []tuiEvent
+	for i := 0; i < len(b); {
+		c := b[i]
+		switch {
+		case c == 0x1b:
+			if i+1 < len(b) && (b[i+1] == '[' || b[i+1] == 'O') {
+				j := i + 2
+				for j < len(b) && b[j] >= 0x20 && b[j] <= 0x3f {
+					j++
 				}
-				i += 2
-			} else {
-				keys = append(keys, keyQuit)
+				if j < len(b) {
+					switch b[j] {
+					case 'A':
+						evs = append(evs, tuiEvent{key: keyUp})
+					case 'B':
+						evs = append(evs, tuiEvent{key: keyDown})
+					default:
+						evs = append(evs, tuiEvent{key: keyIgnore})
+					}
+					i = j + 1
+					continue
+				}
 			}
-		case '\r', '\n':
-			if b[i] == '\r' && i+1 < len(b) && b[i+1] == '\n' {
+			evs = append(evs, tuiEvent{key: keyEsc})
+			i++
+		case c == '\r' || c == '\n':
+			if c == '\r' && i+1 < len(b) && b[i+1] == '\n' {
 				i++
 			}
-			keys = append(keys, keyEnter)
-		case 'i', 'I':
-			keys = append(keys, keyInstall)
-		case 'p', 'P':
-			keys = append(keys, keyPing)
-		case 'r', 'R':
-			keys = append(keys, keyRefresh)
-		case 'q', 'Q', 0x03:
-			keys = append(keys, keyQuit)
+			evs = append(evs, tuiEvent{key: keyEnter})
+			i++
+		case c == 0x03:
+			evs = append(evs, tuiEvent{key: keyQuit})
+			i++
+		case c == 0x7f || c == 0x08:
+			evs = append(evs, tuiEvent{key: keyBackspace})
+			i++
 		default:
-			keys = append(keys, keyIgnore)
+			r, size := utf8.DecodeRune(b[i:])
+			i += size
+			if r == utf8.RuneError && size == 1 {
+				continue
+			}
+			if unicode.IsPrint(r) {
+				evs = append(evs, tuiEvent{key: keyText, r: r})
+			}
 		}
 	}
-	return keys
+	return evs
+}
+
+// --- view ------------------------------------------------------------------
+
+func (m *tuiModel) rows() int {
+	if m.view == nil {
+		return len(m.servers)
+	}
+	return len(m.view)
+}
+
+// rowServer maps a visible row to its index in m.servers. A nil view is
+// the unfiltered identity list (used by tests and before the first rebuild).
+func (m *tuiModel) rowServer(row int) (int, bool) {
+	if m.view == nil {
+		if row < 0 || row >= len(m.servers) {
+			return 0, false
+		}
+		return row, true
+	}
+	if row < 0 || row >= len(m.view) {
+		return 0, false
+	}
+	return m.view[row], true
+}
+
+func (m *tuiModel) selected() (int, bool) {
+	if m.idx < 0 || m.idx >= m.rows() {
+		return 0, false
+	}
+	return m.rowServer(m.idx)
+}
+
+func (m *tuiModel) move(d int) {
+	n := m.rows()
+	if n == 0 {
+		return
+	}
+	m.idx = min(max(m.idx+d, 0), n-1)
+}
+
+func (m *tuiModel) filtered() bool {
+	return m.query != "" || m.onlyFav
+}
+
+func (m *tuiModel) selectByID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for row, fi := range m.view {
+		if m.servers[fi].ID == id {
+			m.idx = row
+			return true
+		}
+	}
+	return false
+}
+
+// rememberSelection stores the server under the cursor so that the cursor
+// can return to it when an empty filter is cleared.
+func (m *tuiModel) rememberSelection() {
+	if fi, ok := m.selected(); ok {
+		m.lastID = m.servers[fi].ID
+	}
+}
+
+// rebuildView recomputes the visible rows (favorites filter, search query,
+// ping order) and keeps the cursor on the same server when it is still
+// shown, so live ping results never move the selection.
+func (m *tuiModel) rebuildView() {
+	keep := m.lastID
+	if fi, ok := m.selected(); ok {
+		keep = m.servers[fi].ID
+	}
+	tokens := strings.Fields(strings.ToLower(m.query))
+	view := make([]int, 0, len(m.servers))
+	for i, s := range m.servers {
+		if m.onlyFav && !m.fav[s.ID] {
+			continue
+		}
+		if len(tokens) > 0 && !serverMatches(s, tokens) {
+			continue
+		}
+		view = append(view, i)
+	}
+	if m.sortPing {
+		sort.SliceStable(view, func(a, b int) bool {
+			la, lb := m.effectiveLatency(view[a]), m.effectiveLatency(view[b])
+			ka, kb := la > 0 && la < 10000, lb > 0 && lb < 10000
+			if ka != kb {
+				return ka
+			}
+			if !ka {
+				return false
+			}
+			return la < lb
+		})
+	}
+	m.view = view
+	if keep != "" {
+		for i, fi := range view {
+			if m.servers[fi].ID == keep {
+				m.idx = i
+				m.rememberSelection()
+				return
+			}
+		}
+	}
+	m.idx = min(max(m.idx, 0), max(0, len(view)-1))
+	m.rememberSelection()
+}
+
+// serverMatches reports whether every search token occurs in the server's
+// name, address, protocol or id (case-insensitive).
+func serverMatches(s incydb.Server, tokens []string) bool {
+	hay := strings.ToLower(s.Name + " " + s.Address + " " + s.Protocol + " " + s.ID)
+	for _, t := range tokens {
+		if !strings.Contains(hay, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// effectiveLatency returns the latency shown for a server: a probe result
+// when there is one, otherwise the value saved by the app in the database.
+func (m *tuiModel) effectiveLatency(i int) int64 {
+	ms := m.lat[i]
+	if ms == 0 {
+		ms = int64(m.servers[i].Latency)
+	}
+	return ms
+}
+
+func (m *tuiModel) toggleFavorite() {
+	fi, ok := m.selected()
+	if !ok {
+		return
+	}
+	s := m.servers[fi]
+	if m.fav == nil {
+		m.fav = map[string]bool{}
+	}
+	if m.fav[s.ID] {
+		delete(m.fav, s.ID)
+		m.msg = "Убрано из избранного · " + s.Name
+	} else {
+		m.fav[s.ID] = true
+		m.msg = "В избранном · " + s.Name
+	}
+	if err := saveFavorites(m.favPath, m.fav); err != nil {
+		m.msg = "Избранное: " + err.Error()
+	}
+	m.rebuildView()
 }
 
 // --- actions ---------------------------------------------------------------
 
 func (m *tuiModel) toggleConnect() {
 	m.refreshStatus()
-	if m.connected != nil && (len(m.servers) == 0 || m.servers[m.idx].ID == m.connected.ServerID) {
+	cur, has := m.selected()
+	if m.connected != nil && (!has || m.servers[cur].ID == m.connected.ServerID) {
 		m.busy = "Отключение…"
 		m.render()
 		err := bridge.Stop(m.connected)
@@ -298,10 +575,10 @@ func (m *tuiModel) toggleConnect() {
 		}
 		return
 	}
-	if m.gui || len(m.servers) == 0 {
+	if m.gui || !has {
 		return
 	}
-	srv := m.servers[m.idx]
+	srv := m.servers[cur]
 	m.busy = "Подключение · " + srv.Name
 	m.render()
 	_, err := connect(bridge.SpawnOpts{TUN: m.tun, ServerID: srv.ID, ProfileKey: bridge.ProfileKey(srv.ID, srv.FullConfig), TestURL: m.testURL, LogLevel: "warning"})
@@ -370,12 +647,6 @@ func (m *tuiModel) reload() {
 	m.loadRouting()
 	m.servers = servers
 	m.lat = make([]int64, len(servers))
-
-	if m.idx >= len(m.servers) {
-		m.idx = len(m.servers) - 1
-	}
-	if m.idx < 0 {
-		m.idx = 0
-	}
+	m.rebuildView()
 	m.msg = "Список обновлён"
 }

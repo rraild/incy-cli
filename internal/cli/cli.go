@@ -110,5 +110,6 @@ Usage:
 Match a server by id prefix, name or substring.
 TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
      r to reload, q or Esc to quit and leave the connection running.
+     / search, f favorite, v only favorites, s sort by ping.
 `)
 }
