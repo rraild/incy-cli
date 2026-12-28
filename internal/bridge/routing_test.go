@@ -1,0 +1,129 @@
+package bridge
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"incy-cli/internal/paths"
+)
+
+func routingFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRouting(t *testing.T) {
+	p := paths.Paths{PrefsDir: t.TempDir()}
+	routingFile(t, p.PrefsPath(), `{"routingProfilesEnabled":true,"selectedProfileId":"active"}`)
+	routingFile(t, filepath.Join(p.PrefsDir, "routing", "active.json"), `{
+ "id":"active","Name":"test","GlobalProxy":true,"bypassPrivateIPs":true,
+ "RouteOrder":"block-proxy-direct","DomainStrategy":"IPIfNonMatch",
+ "DirectSites":["regexp:(?i)\\.test\\.?$"],"BlockSites":["domain:ads.test"],"ProxySites":["domain:media.test"],
+ "DomesticDNSType":"DoH","DomesticDNSDomain":"https://192.0.2.1/dns-query",
+ "RemoteDNSType":"DoH","RemoteDNSDomain":"https://192.0.2.2/dns-query",
+ "DnsHosts":{"a.test":"192.0.2.3"},"sourceURL":"must-not-copy"}`)
+	rp, err := LoadRouting(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := rp.Key("server")
+	rp.Name = "renamed"
+	if rp.Key("server") != key {
+		t.Fatal("renaming invalidated approval")
+	}
+	for _, balanced := range []bool{false, true} {
+		raw := probeConfig
+		field, tag := "outboundTag", "proxy"
+		if balanced {
+			field, tag = "balancerTag", "pool"
+			raw = strings.Replace(raw, "proxy", "node", 1)
+			raw = raw[:len(raw)-1] + `,"routing":{"balancers":[{"tag":"pool"}],"rules":[{"network":"tcp,udp","balancerTag":"pool"}]}}`
+		}
+		cfg, err := rp.Apply(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := BuildConfig(cfg, MinimalServer{}, Options{TUN: true, SocksPort: 10808, HTTPPort: 10809})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(built, "must-not-copy") {
+			t.Fatal("subscription metadata included")
+		}
+		var got struct {
+			Routing struct {
+				Rules          []map[string]any
+				DomainStrategy string
+				Balancers      []any
+			}
+			DNS struct {
+				Servers []struct {
+					Tag, Address string
+					SkipFallback bool
+					Domains      []string
+				}
+				Hosts map[string]string
+			}
+		}
+		if err = json.Unmarshal([]byte(built), &got); err != nil {
+			t.Fatal(err)
+		}
+		rules := got.Routing.Rules
+		if len(rules) != 8 || rules[0]["outboundTag"] != "incy-cli-dns" || rules[1]["outboundTag"] != "direct" || rules[2][field] != tag || rules[3]["outboundTag"] != "block" || rules[4][field] != tag || rules[5]["outboundTag"] != "direct" || rules[6]["ip"].([]any)[0] != "geoip:private" || rules[7][field] != tag {
+			t.Fatalf("incorrect routing %v", rules)
+		}
+		if got.Routing.DomainStrategy != "IPIfNonMatch" || balanced && len(got.Routing.Balancers) != 1 {
+			t.Fatal("lost strategy or balancer")
+		}
+		servers := got.DNS.Servers
+		if len(servers) != 2 || servers[0].Address != rp.DomesticDNSDomain || servers[1].Address != rp.RemoteDNSDomain || !servers[0].SkipFallback || servers[0].Domains[0] != rp.DirectSites[0] || got.DNS.Hosts["a.test"] != "192.0.2.3" {
+			t.Fatal(got.DNS)
+		}
+	}
+	rp.DirectSites = nil
+	if rp.Key("server") == key {
+		t.Fatal("stale policy accepted")
+	}
+	*rp.GlobalProxy = false
+	cfg, err := rp.Apply(probeConfig)
+	if err != nil || !strings.Contains(cfg, `"network":"tcp,udp","outboundTag":"direct"`) {
+		t.Fatal("wrong fallback")
+	}
+}
+
+func TestRoutingFiles(t *testing.T) {
+	p := paths.Paths{PrefsDir: t.TempDir(), DataDir: t.TempDir()}
+	rp, err := LoadRouting(p)
+	if err != nil || rp != nil || rp.Key("server") != "server" {
+		t.Fatal("missing preferences changed behavior")
+	}
+	for _, id := range []string{"../other", "missing"} {
+		routingFile(t, p.PrefsPath(), fmt.Sprintf(`{"routingProfilesEnabled":true,"selectedProfileId":%q}`, id))
+		if _, err := LoadRouting(p); err == nil {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	dir := filepath.Join(p.DataDir, "geo_profiles", "a")
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("ok")))
+	rp = &RoutingProfile{GeoIPHash: hash, GeositeHash: hash}
+	for _, name := range []string{"geoip.dat", "geosite.dat"} {
+		routingFile(t, filepath.Join(dir, name), "ok")
+		routingFile(t, filepath.Join(p.DataDir, "geo_profiles", "b", name), "stale")
+	}
+	if got, err := rp.GeoDir(p); err != nil || got != dir {
+		t.Fatal(got, err)
+	}
+	routingFile(t, filepath.Join(dir, "geosite.dat"), "wrong")
+	if _, err := rp.GeoDir(p); err == nil {
+		t.Fatal("accepted inconsistent geo pair")
+	}
+}

@@ -21,7 +21,7 @@ try {
     go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X incy-cli/internal/cli.Version=$Version" -o $exe .
     if ((& $exe --version) -ne "incy-cli $Version") { throw 'Unexpected binary version.' }
     $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  incy-cli.exe" | Set-Content -Encoding ascii -LiteralPath dist\SHA256SUMS.txt
+    [IO.File]::WriteAllText((Join-Path (Get-Location) 'dist\SHA256SUMS.txt'), "$hash  incy-cli.exe`n", [Text.Encoding]::ASCII)
 } finally {
     Pop-Location
 }

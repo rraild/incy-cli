@@ -279,7 +279,19 @@ func DaemonMain(serverID string, opts Options, corePath, testURL, launch string)
 		return fmt.Errorf("server %s not found in INCY database", serverID)
 	}
 
-	cfgJSON, err := BuildConfig(target.FullConfig, MinimalServer{
+	rp, err := LoadRouting(p)
+	if err != nil {
+		return err
+	}
+	geo, err := rp.GeoDir(p)
+	if err != nil {
+		return err
+	}
+	raw, err := rp.Apply(target.FullConfig)
+	if err != nil {
+		return err
+	}
+	cfgJSON, err := BuildConfig(raw, MinimalServer{
 		Name:     target.Name,
 		Address:  target.Address,
 		Port:     target.Port,
@@ -298,8 +310,10 @@ func DaemonMain(serverID string, opts Options, corePath, testURL, launch string)
 	defer core.Close()
 
 	coreVersion, _ := core.Version()
-	if geo := p.GeoDir(); geo != "" {
-		_ = core.SetAssetsPath(geo)
+	if geo != "" {
+		if err := core.SetAssetsPath(geo); err != nil {
+			return err
+		}
 	}
 
 	if err := core.Start(cfgJSON); err != nil {

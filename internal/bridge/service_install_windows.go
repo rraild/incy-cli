@@ -14,8 +14,6 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
-
-	"incy-cli/internal/paths"
 )
 
 const serviceExe = "incy-cli-service.exe"
@@ -64,7 +62,7 @@ func ServiceCommand(action string, out io.Writer) error {
 	case "install", "refresh", "remove":
 		if !windows.GetCurrentProcessToken().IsElevated() {
 			if action != "remove" {
-				profiles, err := snapshotProfiles()
+				profiles, _, err := snapshotProfiles()
 				if err != nil {
 					return err
 				}
@@ -268,7 +266,7 @@ func copyRegular(src, dst string) error {
 }
 
 func writeSnapshot(dir string) error {
-	profiles, err := snapshotProfiles()
+	profiles, geo, err := snapshotProfiles()
 	if err != nil {
 		return err
 	}
@@ -276,7 +274,7 @@ func writeSnapshot(dir string) error {
 	if err != nil {
 		return err
 	}
-	geo := paths.Detect().GeoDir()
+
 	for _, name := range []string{"geoip.dat", "geosite.dat"} {
 		tmp := filepath.Join(dir, name+".new")
 		defer os.Remove(tmp)

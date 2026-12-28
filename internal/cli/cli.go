@@ -67,6 +67,8 @@ func Run(args []string) (int, error) {
 		return cmdOn(rest)
 	case "off", "disconnect":
 		return cmdOff(rest)
+	case "route":
+		return cmdRoute(rest)
 	case "status":
 		return cmdStatus(rest)
 	case "ping":
@@ -96,6 +98,7 @@ Usage:
   incy-cli on [server]        connect with TUN on Windows
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
   incy-cli off                disconnect the CLI daemon only
+  incy-cli route [domain]    show the INCY routing profile or test a domain offline
   incy-cli status [--ip]      show adapter, ports and optional public IP
   incy-cli ping [server]      measure latency
   incy-cli sub                list subscriptions

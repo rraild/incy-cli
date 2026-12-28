@@ -146,6 +146,9 @@ func (m *tuiModel) frame(width, height int) string {
 	switch {
 	case m.confirmInstall:
 		msg, style = "Установить службу и сохранить копию профилей INCY?", warning
+		if m.serviceReady {
+			msg = "Обновить профили и геоданные службы из INCY?"
+		}
 	case m.busy != "":
 		msg, style = m.busy, warning
 	case m.msg != "":
@@ -164,7 +167,11 @@ func (m *tuiModel) frame(width, height int) string {
 		msg = "TUN · i — установить службу для подключений без повторного UAC"
 	}
 	draw(style, " "+msg)
-	draw(muted, strings.Repeat("─", w))
+	if m.routing != "" {
+		draw(muted, " Профиль INCY · "+m.routing)
+	} else {
+		draw(muted, strings.Repeat("─", w))
+	}
 	action := "подключить"
 	if m.connected != nil {
 		action = "отключить"
@@ -189,8 +196,20 @@ func (m *tuiModel) frame(width, height int) string {
 			keys = " ↑↓  Enter  i  p  r  q"
 		}
 	}
+	if m.canManageService() && m.serviceReady {
+		keys = " ↑↓ выбор   Enter подключить   i профили   p пинг   r обновить   q выход"
+		if uniseg.StringWidth(keys) > w {
+			keys = " ↑↓  Enter  i профили  p  r  q"
+		}
+		if uniseg.StringWidth(keys) > w {
+			keys = " ↑↓  Enter  i  p  r  q"
+		}
+	}
 	if m.confirmInstall {
 		keys = " Enter установить   Esc отмена"
+		if m.serviceReady {
+			keys = " Enter обновить   Esc отмена"
+		}
 	}
 	draw(accent, keys)
 	// An absolute position per row and no trailing LF prevent scrolling.

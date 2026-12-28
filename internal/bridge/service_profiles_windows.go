@@ -85,28 +85,42 @@ func (p approvedProfile) build(sp, hp int) (string, error) {
 	return BuildConfig(p.Config, MinimalServer{}, Options{TUN: true, SocksPort: sp, HTTPPort: hp, LogLevel: "none"})
 }
 
-func snapshotProfiles() (approvalSet, error) {
-	db, err := incydb.Open(paths.Detect().DBPath())
+func snapshotProfiles() (approvalSet, string, error) {
+	local := paths.Detect()
+	rp, err := LoadRouting(local)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	geo, err := rp.GeoDir(local)
+	if err != nil {
+		return nil, "", err
+	}
+	db, err := incydb.Open(local.DBPath())
+	if err != nil {
+		return nil, "", err
 	}
 	defer db.Close()
 	servers, err := db.Servers()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	profiles := make(approvalSet)
 	for _, s := range servers {
+		key := rp.Key(ProfileKey(s.ID, s.FullConfig))
+		s.FullConfig, err = rp.Apply(s.FullConfig)
+		if err != nil {
+			continue
+		}
 		p, err := approveProfile(s)
 		if err != nil {
 			continue
 		}
-		profiles[ProfileKey(s.ID, s.FullConfig)] = p
+		profiles[key] = p
 	}
 	if len(profiles) == 0 {
-		return nil, fmt.Errorf("no compatible profiles in INCY")
+		return nil, "", fmt.Errorf("no compatible profiles in INCY")
 	}
-	return profiles, nil
+	return profiles, geo, nil
 }
 
 func readProfiles(dir string) (approvalSet, error) {

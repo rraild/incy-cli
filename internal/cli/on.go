@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"incy-cli/internal/bridge"
+	"incy-cli/internal/paths"
 )
 
 func cmdOn(args []string) (int, error) {
@@ -46,7 +47,12 @@ func connect(opts bridge.SpawnOpts) (*bridge.Status, error) {
 	if opts.TUN && bridge.AdapterUp("tun_incy") {
 		return nil, fmt.Errorf("INCY GUI TUN is active. Disconnect it in INCY first")
 	}
+	rp, err := bridge.LoadRouting(paths.Detect())
+	if err != nil {
+		return nil, err
+	}
 	if opts.TUN {
+		opts.ProfileKey = rp.Key(opts.ProfileKey)
 		if err := bridge.CheckProfile(opts.ProfileKey); err != nil {
 			return nil, err
 		}

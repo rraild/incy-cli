@@ -33,7 +33,7 @@ type tuiModel struct {
 	scroll                       int     // first visible row
 	lat                          []int64 // 0: from database, -1: failed probe
 	connected                    *bridge.Status
-	msg, busy, testURL           string
+	routing, msg, busy, testURL  string
 	tun, gui, missingRoutes      bool
 	serviceReady, confirmInstall bool
 	probing                      int // one-based, zero when idle
@@ -116,22 +116,28 @@ func cmdTUI(args []string) (int, error) {
 				if m.confirmInstall {
 					m.confirmInstall = false
 					if k == keyEnter {
+						action := "install"
 						m.busy = "Установка службы…"
+						if m.serviceReady {
+							action = "refresh"
+							m.busy = "Обновление профилей…"
+						}
 						m.render()
-						err := bridge.ServiceCommand("install", io.Discard)
+						err := bridge.ServiceCommand(action, io.Discard)
 						m.busy = ""
 						m.refreshStatus()
 						if err != nil {
 							m.msg = err.Error()
 						} else {
-							m.msg = "Служба установлена · выбери сервер и нажми Enter"
+							m.loadRouting()
+							m.msg = "Служба готова · выбери сервер и нажми Enter"
 						}
 					}
 					continue
 				}
 				switch k {
 				case keyInstall:
-					if m.canInstall() {
+					if m.canManageService() {
 						m.confirmInstall = true
 					}
 				case keyQuit:
@@ -163,7 +169,10 @@ func cmdTUI(args []string) (int, error) {
 }
 
 func (m *tuiModel) canInstall() bool {
-	return m.tun && !m.serviceReady && m.connected == nil && len(m.servers) > 0
+	return !m.serviceReady && m.canManageService()
+}
+func (m *tuiModel) canManageService() bool {
+	return m.tun && m.connected == nil && len(m.servers) > 0
 }
 
 func (m *tuiModel) refreshStatus() bool {
@@ -174,7 +183,7 @@ func (m *tuiModel) refreshStatus() bool {
 	changed := installed != m.serviceReady || gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && (st.Token != m.connected.Token || st.PID != m.connected.PID)
 	m.connected, m.gui, m.missingRoutes = st, gui, missing
 	m.serviceReady = installed
-	if !m.canInstall() {
+	if !m.canManageService() {
 		m.confirmInstall = false
 	}
 	if changed {
@@ -210,6 +219,7 @@ func newTUI() (*tuiModel, error) {
 			}
 		}
 	}
+	m.loadRouting()
 	m.connected = bridge.ReadStatus()
 	if m.connected != nil {
 		for i, s := range m.servers {
@@ -335,6 +345,16 @@ func (m *tuiModel) pingAll() {
 	}(m.servers, m.testURL, m.results)
 }
 
+func (m *tuiModel) loadRouting() {
+	rp, err := bridge.LoadRouting(paths.Detect())
+	m.routing = ""
+	if err != nil {
+		m.routing = "ошибка профиля INCY"
+	} else if rp != nil {
+		m.routing = rp.Name
+	}
+}
+
 func (m *tuiModel) reload() {
 	db, err := openDB()
 	if err != nil {
@@ -347,6 +367,7 @@ func (m *tuiModel) reload() {
 		m.msg = "reload: " + err.Error()
 		return
 	}
+	m.loadRouting()
 	m.servers = servers
 	m.lat = make([]int64, len(servers))
 
