@@ -253,15 +253,39 @@ func (m *tuiModel) frame(width, height int) string {
 	case m.missingRoutes:
 		msg, style = "Маршруты TUN потеряны. Переподключись", warning
 	case m.connected != nil:
-		msg = fmt.Sprintf("127.0.0.1  SOCKS5 %d  HTTP %d  ·  q оставит VPN включённым", m.connected.SocksPort, m.connected.HTTPPort)
+		var parts []string
+		if m.speedOK {
+			parts = append(parts, "↓ "+formatRate(m.speedIn)+"  ↑ "+formatRate(m.speedOut))
+		}
+		if d, ok := connectedDuration(m.connected.StartedAt, m.currentTime()); ok {
+			parts = append(parts, "подключено "+formatDuration(d))
+		}
+		parts = append(parts, fmt.Sprintf("SOCKS5 %d  HTTP %d", m.connected.SocksPort, m.connected.HTTPPort))
+		msg = strings.Join(parts, " · ")
 	case m.tun && m.serviceReady:
 		msg = "TUN для всей системы · служба IncyCliTunnel"
 	case m.tun:
 		msg = "TUN · i — установить службу для подключения без повторного UAC"
 	}
 	draw(style, " "+msg)
+	routeLine := ""
 	if m.routing != "" {
-		draw(muted, " Профиль INCY · "+m.routing)
+		routeLine = " Профиль INCY · " + m.routing
+	}
+	quota, quotaWarn := m.quotaInfo()
+	if quota != "" {
+		if routeLine != "" {
+			routeLine += " · " + quota
+		} else {
+			routeLine = " " + quota
+		}
+	}
+	if routeLine != "" {
+		lineStyle := muted
+		if quotaWarn {
+			lineStyle = warning
+		}
+		draw(lineStyle, routeLine)
 	} else {
 		draw(muted, strings.Repeat("─", w))
 	}

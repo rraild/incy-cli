@@ -99,7 +99,9 @@ func (d *DB) Servers() ([]Server, error) {
 // Subscriptions returns all subscription cards.
 func (d *DB) Subscriptions() ([]Subscription, error) {
 	rows, err := d.db.Query(`
-		SELECT id, COALESCE(customName, name), url, serversCount, isEnabled
+		SELECT id, COALESCE(customName, name), url, serversCount, isEnabled,
+		       COALESCE(userInfoUpload, 0), COALESCE(userInfoDownload, 0),
+		       COALESCE(userInfoTotal, 0), COALESCE(userInfoExpire, 0)
 		FROM subscriptions
 		ORDER BY orderIndex ASC`)
 	if err != nil {
@@ -111,7 +113,8 @@ func (d *DB) Subscriptions() ([]Subscription, error) {
 	for rows.Next() {
 		var s Subscription
 		var enabled int
-		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.ServersCount, &enabled); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.URL, &s.ServersCount, &enabled,
+			&s.Upload, &s.Download, &s.Total, &s.Expire); err != nil {
 			return nil, err
 		}
 		s.IsEnabled = enabled != 0

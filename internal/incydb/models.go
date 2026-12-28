@@ -24,4 +24,7 @@ type Subscription struct {
 	URL          string
 	ServersCount int
 	IsEnabled    bool
+	// Traffic and expiry reported by the provider, stored as bytes and a
+	// unix timestamp (seconds or milliseconds; 0 means unknown/unlimited).
+	Upload, Download, Total, Expire int64
 }

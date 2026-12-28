@@ -68,6 +68,14 @@ type tuiModel struct {
 	pickRouting                  bool   // routing profile picker is open
 	routingList                  []routingEntry
 	routingPick, routingScroll   int
+	subs                         []incydb.Subscription
+	speedIn, speedOut            float64 // bytes per second through the TUN adapter
+	speedOK                      bool
+	speedPrevIn, speedPrevOut    uint64
+	speedAt                      time.Time
+	prevBytes                    bool
+	bytesOf                      func(string) (uint64, uint64, bool) // test override
+	now                          func() time.Time                    // test clock
 	tun, gui, missingRoutes      bool
 	serviceReady, confirmInstall bool
 	probing                      int // one-based index into servers, zero when idle
@@ -129,7 +137,8 @@ func cmdTUI(args []string) (int, error) {
 		case <-tick.C:
 			nw, nh := termSize()
 			changed := m.refreshStatus()
-			if !changed && w == nw && h == nh {
+			live := m.sampleSpeed()
+			if !changed && !live && w == nw && h == nh {
 				continue
 			}
 			w, h = nw, nh
@@ -349,12 +358,17 @@ func newTUI() (*tuiModel, error) {
 		return nil, err
 	}
 	servers, err := db.Servers()
+	subs, subErr := db.Subscriptions()
 	db.Close()
 	if err != nil {
 		return nil, err
 	}
+	if subErr != nil {
+		subs = nil
+	}
 	m := &tuiModel{
 		servers: servers,
+		subs:    subs,
 		lat:     make([]int64, len(servers)),
 		testURL: "https://www.gstatic.com/generate_204",
 		favPath: tuiStorePath(),
@@ -773,13 +787,18 @@ func (m *tuiModel) reload() {
 		return
 	}
 	servers, err := db.Servers()
+	subs, subErr := db.Subscriptions()
 	db.Close()
 	if err != nil {
 		m.msg = "reload: " + err.Error()
 		return
 	}
+	if subErr != nil {
+		subs = nil
+	}
 	m.loadRouting()
 	m.servers = servers
+	m.subs = subs
 	m.lat = make([]int64, len(servers))
 	m.rebuildView()
 	m.msg = "Список обновлён"
