@@ -147,13 +147,3 @@ func (c *unixCore) PingConfig(cfg string, timeout int, url string) (int64, error
 	msg := c.readString(c.pingConfig(cfg, int32(timeout), url, "", &ms))
 	return pingResult(ms, msg)
 }
-
-func pingResult(ms int64, msg string) (int64, error) {
-	if ms > 0 {
-		return ms, nil
-	}
-	if msg == "" {
-		msg = "ping failed (no latency reported)"
-	}
-	return 0, errors.New(msg)
-}

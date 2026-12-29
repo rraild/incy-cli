@@ -66,11 +66,16 @@ chmod +x ./incy-cli
 - `INCY_PREFS_DIR` — `preferences.json` и `routing`;
 - `INCY_CORE_DIR` — каталог с библиотекой ядра. Для переносного Linux-архива,
   например: `export INCY_CORE_DIR="$HOME/incy/lib/app/resources/bin"`.
+  В INCY Desktop 3.9.12 оставь рядом `libincycore.so` и `libxray_ffi.so`.
+  Если второй библиотеки нет, `doctor` найдёт ядро, но покажет `load: FAIL`.
 
 Состояние CLI и избранное хранятся в `~/.cache/incy-cli` на Linux
 (`XDG_CACHE_HOME`) или `~/Library/Caches/incy-cli` на macOS. Проверка
 процессов перед `sub refresh` требует `/bin/ps`. Перед записью закрой Desktop.
-Работа с реальным ядром и подпиской на этих ОС пока не подтверждена.
+
+На Ubuntu 26.04 ARM64 проверены TUI, фоновый процесс, SOCKS5, HTTP и правила
+маршрутизации с ядром INCY Desktop 3.9.12 и локальным тестовым сервером.
+Подключение к провайдеру, Linux x64 и macOS пока не проверены на практике.
 
 ## Управление в терминале
 
@@ -205,7 +210,7 @@ GUI, например kill switch и правила для приложений,
 | `incy-cli on --proxy [сервер]` | Запустить локальные прокси |
 | `incy-cli off` | Остановить только процесс подключения CLI |
 | `incy-cli status [--ip]` | Режим, адаптер, порты и по запросу внешний IP |
-| `incy-cli ping [сервер]` | При работающем демоне проверить его соединение |
+| `incy-cli ping [сервер]` | При работающем демоне проверить его соединение, иначе — конфигурацию сервера. Код ядра `10000` означает отсутствие замера и возвращает ошибку |
 | `incy-cli sub` | Номера, названия и короткие ID подписок без ссылок |
 | `incy-cli sub add <url>` | Передать ссылку в INCY Desktop |
 | `incy-cli sub refresh [all\|<n>\|<id-prefix>\|<name>] [--dry-run] [--replace-groups] [--allow-partial]` | Проверить или обновить серверы и квоту подписки |

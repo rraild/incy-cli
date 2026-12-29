@@ -144,13 +144,7 @@ func (c *winCore) Ping(proxyAddr, testURL string, timeoutSec int) (int64, error)
 	r, _, _ := p.Call(uintptr(timeoutSec), uintptr(unsafe.Pointer(syscall.StringBytePtr(proxyAddr))), uintptr(unsafe.Pointer(syscall.StringBytePtr(testURL))),
 		uintptr(unsafe.Pointer(&ms)))
 	msg := c.readString(r)
-	if ms > 0 {
-		return ms, nil
-	}
-	if msg != "" {
-		return 0, fmt.Errorf("%s", msg)
-	}
-	return 0, fmt.Errorf("ping failed (no latency reported)")
+	return pingResult(ms, msg)
 }
 
 // PingConfig runs a server config through the core's own probe
@@ -164,13 +158,7 @@ func (c *winCore) PingConfig(configJSON string, timeoutSec int, testURL string) 
 	r, _, _ := p.Call(uintptr(unsafe.Pointer(syscall.StringBytePtr(configJSON))), uintptr(timeoutSec), uintptr(unsafe.Pointer(syscall.StringBytePtr(testURL))),
 		0, uintptr(unsafe.Pointer(&ms)))
 	msg := c.readString(r)
-	if ms > 0 {
-		return ms, nil
-	}
-	if msg != "" {
-		return 0, fmt.Errorf("%s", msg)
-	}
-	return 0, fmt.Errorf("ping failed (no latency reported)")
+	return pingResult(ms, msg)
 }
 
 func (c *winCore) Close() error {

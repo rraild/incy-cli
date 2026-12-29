@@ -8,6 +8,7 @@
 package bridge
 
 import (
+	"errors"
 	"fmt"
 
 	"incy-cli/internal/paths"
@@ -35,6 +36,18 @@ type Core interface {
 	PingConfig(configJSON string, timeoutSec int, testURL string) (int64, error)
 	// Close releases client resources. The Go shared runtime stays loaded.
 	Close() error
+}
+
+// INCY uses 10000 as a sentinel even when it also returns an error string.
+// That string can contain the entire test URL, including its query.
+func pingResult(ms int64, msg string) (int64, error) {
+	if ms > 0 && ms != 10000 {
+		return ms, nil
+	}
+	if ms == 10000 || msg == "" {
+		msg = "ping failed (no latency reported)"
+	}
+	return 0, errors.New(msg)
 }
 
 // Options tune how a config is prepared for the CLI.
