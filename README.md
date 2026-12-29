@@ -6,10 +6,12 @@
 
 | Платформа | Файл | Режим |
 |---|---|---|
-| Windows x64 | `incy-cli.exe` | Системный TUN с `wintun.dll` или локальный прокси |
-| Linux x64 | `incy-cli-linux-amd64` | Локальный прокси, экспериментально |
-| Linux ARM64 | `incy-cli-linux-arm64` | Локальный прокси, экспериментально |
-| macOS Apple Silicon | `incy-cli-darwin-arm64` | Системный VPN приложения для iPhone/iPad или локальный прокси Desktop, экспериментально |
+| Windows x64 | [`incy-cli.exe`](https://github.com/rraild/incy-cli/releases/latest/download/incy-cli.exe) | Системный TUN с `wintun.dll` или локальный прокси |
+| Linux x64 | [`incy-cli-linux-amd64`](https://github.com/rraild/incy-cli/releases/latest/download/incy-cli-linux-amd64) | Локальный прокси или общий шлюз, экспериментально |
+| Linux ARM64 | [`incy-cli-linux-arm64`](https://github.com/rraild/incy-cli/releases/latest/download/incy-cli-linux-arm64) | Локальный прокси или общий шлюз, экспериментально |
+| macOS Apple Silicon | [`incy-cli-darwin-arm64`](https://github.com/rraild/incy-cli/releases/latest/download/incy-cli-darwin-arm64) | Системный VPN приложения для iPhone/iPad или локальный прокси Desktop, экспериментально |
+
+[Контрольные суммы SHA-256](https://github.com/rraild/incy-cli/releases/latest/download/SHA256SUMS.txt) · [Все релизы](https://github.com/rraild/incy-cli/releases)
 
 ## Быстрый старт: Windows
 
@@ -111,8 +113,7 @@ INCY «Подключить к серверу». Это наблюдалось �
 На Mac с Apple Silicon выбери `incy-macos-arm64.dmg`. Для локального прокси
 нужны `libincycore.dylib` и база серверов Desktop.
 
-Пока в релизе нет файла для нужной платформы, клиент можно собрать из
-корня репозитория с Go 1.26 или новее:
+Для сборки из исходников выполни в корне репозитория с Go 1.26 или новее:
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -o incy-cli .
