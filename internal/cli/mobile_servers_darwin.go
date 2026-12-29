@@ -12,10 +12,11 @@ import (
 
 // Only expose display fields. Source records contain credentials.
 type mobileServer struct {
-	Name     string `json:"name"`
-	Protocol string `json:"protocol"`
-	Latency  int    `json:"latencyMs,omitempty"`
-	Selected bool   `json:"selected"`
+	id, fingerprint string
+	Name            string `json:"name"`
+	Protocol        string `json:"protocol"`
+	Latency         int    `json:"latencyMs,omitempty"`
+	Selected        bool   `json:"selected"`
 }
 
 var errMobileList = errors.New("INCY server list unavailable; open INCY and refresh")
@@ -39,23 +40,40 @@ func readMobileFile(dir, name string, limit int64, dst any) error {
 	return nil
 }
 
-func mobileServers() ([]mobileServer, error) {
+func mobileStore() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, errMobileList
+		return "", errMobileList
 	}
-	dir := filepath.Join(home, "Library", "Group Containers", "group.llc.itdev.incy", "ProtectedStorage")
+	return filepath.Join(home, "Library", "Group Containers", "group.llc.itdev.incy", "ProtectedStorage"), nil
+}
+
+// Recognize a saved full configuration without retaining its contents.
+type mobileConfigPresent bool
+
+func (p *mobileConfigPresent) UnmarshalJSON(b []byte) error {
+	*p = len(b) > 2 && b[0] == '"'
+	return nil
+}
+
+func mobileServers() ([]mobileServer, error) {
+	dir, err := mobileStore()
+	if err != nil {
+		return nil, err
+	}
 	var records []struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		Protocol string `json:"proxyProtocol"`
-		Latency  int    `json:"latency"`
+		ID           string              `json:"id"`
+		Subscription string              `json:"subscriptionId"`
+		Full         mobileConfigPresent `json:"fullConfigJson"`
+		Name         string              `json:"name"`
+		Protocol     string              `json:"proxyProtocol"`
+		Latency      int                 `json:"latency"`
 	}
 	if readMobileFile(dir, "saved_configs.json", 32<<20, &records) != nil || records == nil {
 		return nil, errMobileList
 	}
 	var selectedID string
-	if readMobileFile(dir, "selected_config_id.json", 4096, &selectedID) != nil {
+	if readMobileFile(dir, selectionID, 4096, &selectedID) != nil {
 		selectedID = ""
 	}
 	servers := make([]mobileServer, 0, len(records))
@@ -73,7 +91,11 @@ func mobileServers() ([]mobileServer, error) {
 		if r.Latency < 1 || r.Latency >= 10000 {
 			r.Latency = 0
 		}
-		servers = append(servers, mobileServer{Name: name, Protocol: proto, Latency: r.Latency, Selected: r.ID != "" && r.ID == selectedID})
+		s := mobileServer{id: r.ID, Name: name, Protocol: proto, Latency: r.Latency, Selected: r.ID != "" && r.ID == selectedID}
+		if bool(r.Full) && name == r.Name && mobileUUID.MatchString(r.Subscription) && mobileUUID.MatchString(r.ID) {
+			s.fingerprint = r.Subscription + ":fullconfig:" + strings.ToLower(name)
+		}
+		servers = append(servers, s)
 	}
 	return servers, nil
 }

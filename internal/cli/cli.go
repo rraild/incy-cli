@@ -138,7 +138,8 @@ Usage:
 Match a server by id prefix, name or substring.
 Linux/macOS: configure applications to use the loopback ports shown by status.
   macOS with only the iPhone/iPad app: tui and status use the system VPN.
-  Use mobile on/off explicitly to change it. Plain off only stops the CLI.
+  Enter on a saved server connects through INCY in the background.
+  Use mobile off to disconnect. Plain off only stops the CLI.
   For custom Desktop locations set INCY_DATA_DIR, INCY_PREFS_DIR, INCY_CORE_DIR
   to absolute directories containing incy.db, preferences.json and libincycore.
 TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,

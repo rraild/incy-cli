@@ -152,11 +152,10 @@ func TestMobilePicker(t *testing.T) {
 	list += row
 	var m mobileView
 	m.reload(run)
-	if len(m.servers) != 1 || !strings.Contains(m.frame(70, 12), "Выбрать сервер в приложении INCY") {
-		t.Fatal("missing picker row")
+	if len(m.servers) != 1 || !strings.Contains(m.frame(70, 12), "Команда:") {
+		t.Fatal("missing shortcut row")
 	}
-	m.handle(run, tuiEvent{key: keyDown})
-	m.handle(run, tuiEvent{key: keyEnter})
+	m.handle(run, tuiEvent{key: keyText, r: 'o'})
 	if m.confirm || opened != 1 || started != 0 {
 		t.Fatal("picker must only open the app")
 	}
@@ -233,24 +232,26 @@ func TestMobileCatalog(t *testing.T) {
 	if err != nil || strings.Contains(string(data), "private") {
 		t.Fatal("unexpected field exposed")
 	}
-	opened := 0
 	run := mobileRunner(func(path string, args ...string) (string, error) {
-		if path != "/usr/bin/open" || strings.Join(args, " ") != "-b llc.itdev.incy" {
-			t.Fatal("unexpected command")
+		if path == scutil && args[1] == "list" {
+			return testVPNLine, nil
 		}
-		opened++
+		if path == shortcuts && args[0] == "list" || path == scutil && args[1] == "statistics" {
+			return "", nil
+		}
+		t.Fatal("unexpected command")
 		return "", nil
 	})
 	m := mobileView{catalog: rows, vpn: mobileVPN{id: testVPNID, state: "Connected"}}
 	for range 6 {
 		m.handle(run, tuiEvent{key: keyDown})
 	}
-	if m.row != 4 || !strings.Contains(m.frame(32, 6), "x y") {
+	if m.row != 3 || !strings.Contains(m.frame(32, 6), "x y") {
 		t.Fatal("scroll")
 	}
 	m.handle(run, tuiEvent{key: keyEnter})
-	if opened != 1 || m.confirm {
-		t.Fatal("server row must only open INCY")
+	if m.confirm || m.message != errMobileSelection.Error() {
+		t.Fatal("unsupported row should leave VPN alone")
 	}
 	write("saved_configs.json", `[{"name":"private"`)
 	if _, err := mobileServers(); err != errMobileList {

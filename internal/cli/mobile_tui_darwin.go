@@ -28,20 +28,35 @@ func (m *mobileView) refresh(run mobileRunner) {
 }
 
 func (m *mobileView) reload(run mobileRunner) {
+	var cursor string
+	if s, ok := m.serverRow(); ok {
+		cursor = s.id
+	}
+	initial := m.catalog == nil
 	m.confirm, m.row, m.message = false, 0, ""
 	m.refresh(run)
-	servers, err := run.listShortcuts(false)
-	m.servers = servers
-	if err != nil {
-		m.message = "Команды недоступны · o открыть INCY"
-	}
+	m.servers, _ = run.listShortcuts(false)
+	var err error
 	m.catalog, err = mobileServers()
 	if err != nil {
 		m.message = "Список недоступен · o открыть INCY · r обновить"
+	} else {
+		for i, s := range m.catalog {
+			if initial && s.Selected || cursor != "" && cursor == s.id {
+				m.row = 1 + len(m.servers) + i
+				break
+			}
+		}
 	}
 }
 
-func (m *mobileView) appRow() bool { return m.row == 1 || m.row >= 2+len(m.servers) }
+func (m *mobileView) serverRow() (mobileServer, bool) {
+	i := m.row - 1 - len(m.servers)
+	if i < 0 || i >= len(m.catalog) {
+		return mobileServer{}, false
+	}
+	return m.catalog[i], true
+}
 
 func (m *mobileView) frame(width, height int) string {
 	var b strings.Builder
@@ -72,18 +87,16 @@ func (m *mobileView) frame(width, height int) string {
 	}
 	draw(muted, traffic)
 	rows := height - 4
-	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+len(m.catalog)+2, rows)
+	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+len(m.catalog)+1, rows)
 	for i := m.scroll; i < m.scroll+rows; i++ {
 		text, style := "", ""
 		switch {
 		case i == 0:
-			text = "Сервер из приложения"
-		case i == 1:
-			text = "Выбрать сервер в приложении INCY"
-		case i <= len(m.servers)+1:
-			text = "Команда: " + m.servers[i-2].label()
-		case i < len(m.servers)+2+len(m.catalog):
-			idx := i - len(m.servers) - 2
+			text = "Управление VPN · текущий сервер"
+		case i <= len(m.servers):
+			text = "Команда: " + m.servers[i-1].label()
+		case i < len(m.servers)+1+len(m.catalog):
+			idx := i - len(m.servers) - 1
 			text = m.catalog[idx].line(idx, w-2)
 			if m.catalog[idx].Selected {
 				style = accent
@@ -95,15 +108,15 @@ func (m *mobileView) frame(width, height int) string {
 		draw(style, "  "+text)
 	}
 	action := "подключить VPN"
-	if m.appRow() {
-		action = "открыть INCY для ручного выбора"
-	} else if m.row > 1 {
+	if s, ok := m.serverRow(); ok {
+		action = "подключить · " + s.Name
+	} else if m.row > 0 {
 		action = "запустить команду"
 	} else if m.vpn.state == "Connected" {
 		action = "отключить VPN"
 	}
 	switch {
-	case m.problem != "" && !m.appRow():
+	case m.problem != "":
 		draw(warning, " "+m.problem)
 	case m.confirm:
 		draw(warning, " Enter: "+action+"?  Esc отмена")
@@ -141,8 +154,8 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 			return false
 		}
 		var selection mobileShortcut
-		if m.row > 1 {
-			selection = m.servers[m.row-2]
+		if m.row > 0 {
+			selection = m.servers[m.row-1]
 		}
 		_, err := run.change(m.row > 0 || m.vpn.state == "Disconnected", selection, m.vpn.id)
 		m.message = "Запрос отправлен в macOS"
@@ -159,12 +172,18 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 	case keyUp:
 		m.row = max(0, m.row-1)
 	case keyDown:
-		m.row = min(len(m.servers)+len(m.catalog)+1, m.row+1)
+		m.row = min(len(m.servers)+len(m.catalog), m.row+1)
 	case keyRefresh:
 		m.reload(run)
 	case keyEnter:
-		if m.appRow() {
-			m.openApp(run)
+		if s, ok := m.serverRow(); ok {
+			err := run.connectMobile(m.vpn.id, s)
+			m.reload(run)
+			if err != nil {
+				m.message = err.Error()
+			} else {
+				m.message = "Подключено · " + s.Name
+			}
 			return false
 		}
 		m.confirm = m.vpn.id != "" && (m.vpn.state == "Connected" || m.vpn.state == "Disconnected")
@@ -205,6 +224,10 @@ func (run mobileRunner) tui() (int, error) {
 			for _, ev := range batch {
 				if ev.key == keyEnter && (w < 25 || h < 6) {
 					continue
+				}
+				if s, ok := m.serverRow(); ok && ev.key == keyEnter {
+					m.message = "Подключение · " + s.Name
+					fmt.Print(m.frame(w, h))
 				}
 				if m.handle(run, ev) {
 					return 0, nil
