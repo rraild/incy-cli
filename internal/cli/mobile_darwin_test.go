@@ -39,6 +39,8 @@ func TestMobileProfile(t *testing.T) {
 
 func TestMobileChange(t *testing.T) {
 	off := strings.Replace(testVPNLine, "Connected", "Disconnected", 1)
+	ts := strings.ReplaceAll(testOtherLine, "other.app", "io.tailscale.ipn.macos")
+	standalone := strings.ReplaceAll(ts, "ipn.macos", "ipn.macsys")
 	for _, tc := range []struct {
 		list       string
 		on         bool
@@ -49,6 +51,14 @@ func TestMobileChange(t *testing.T) {
 		{testVPNLine, false, testVPNID, "stop", false}, {off, true, "", "start", false},
 		{testVPNLine, false, testShortcutID, "", true}, {testOtherLine, false, "", "", true},
 		{testOtherLine + "\n" + off, true, "", "", true},
+		{ts + "\n" + off, true, "", "start", false},
+		{off + "\n" + standalone, true, "", "start", false},
+		{testVPNLine + "\n" + ts, false, "", "stop", false},
+		{ts, false, "", "", true},
+		{testOtherLine + "\n" + ts + "\n" + off, true, "", "", true},
+		{strings.Replace(testOtherLine, "INCY", "Tailscale", 1) + "\n" + off, true, "", "", true},
+		{strings.Replace(ts, "io.tailscale.ipn.macos", "other.app", 1) + "\n" + off, true, "", "", true},
+		{strings.Replace(ts, "[VPN:io.tailscale.ipn.macos]", "[VPN:other.app]", 1) + "\n" + off, true, "", "", true},
 		{strings.Replace(testVPNLine, "Connected", "Connecting", 1), false, "", "", true},
 	} {
 		calls := 0
@@ -90,7 +100,7 @@ func TestMobileShortcut(t *testing.T) {
 			return "", nil
 		}
 	})
-	servers, err := run.servers()
+	servers, err := run.listShortcuts(false)
 	if err != nil || len(servers) != 1 || servers[0].label() != "Тест" {
 		t.Fatal(servers, err)
 	}
@@ -111,9 +121,12 @@ func TestMobileShortcut(t *testing.T) {
 func TestMobilePicker(t *testing.T) {
 	const row = pickerName + " (" + testShortcutID + ")\n"
 	list := "INCY: Выбрать сервер (" + testVPNID + ")\n" + pickerName + " 2 (" + testVPNID + ")\n"
-	started := 0
+	started, opened := 0, 0
 	run := mobileRunner(func(path string, args ...string) (string, error) {
 		switch path + " " + strings.Join(args, " ") {
+		case "/usr/bin/open -b llc.itdev.incy":
+			opened++
+			return "", nil
 		case shortcuts + " list --show-identifiers":
 			return list, nil
 		case scutil + " --nc list":
@@ -135,16 +148,23 @@ func TestMobilePicker(t *testing.T) {
 	list += row
 	var m mobileView
 	m.reload(run)
-	if len(m.servers) != 2 || !strings.Contains(m.frame(70, 12), "mobile pick") {
+	if len(m.servers) != 1 || !strings.Contains(m.frame(70, 12), "Выбрать сервер в приложении INCY") {
 		t.Fatal("missing picker row")
 	}
 	m.handle(run, tuiEvent{key: keyDown})
+	m.handle(run, tuiEvent{key: keyEnter})
+	if m.confirm || opened != 1 || started != 0 {
+		t.Fatal("picker must only open the app")
+	}
 	m.handle(run, tuiEvent{key: keyDown})
 	m.handle(run, tuiEvent{key: keyEnter})
 	if !m.confirm || started != 0 {
-		t.Fatal("picker started without confirmation")
+		t.Fatal("named shortcut requires confirmation")
 	}
-	m.handle(run, tuiEvent{key: keyEnter})
+	m.handle(run, tuiEvent{key: keyEsc})
+	if _, err := run.change(true, pick, ""); err != nil {
+		t.Fatal(err)
+	}
 	if started != 1 {
 		t.Fatal("picker did not run")
 	}

@@ -16,7 +16,7 @@ import (
 const (
 	scutil       = "/usr/sbin/scutil"
 	shortcuts    = "/usr/bin/shortcuts"
-	mobileUsage  = "usage: incy-cli mobile [tui|status [--ip]|open|pick|on [name]|off|ls]"
+	mobileUsage  = "usage: incy-cli mobile [tui|status [--ip]|open|pick [--shortcut]|on [name]|off|ls]"
 	pickerName   = "INCY Выбрать сервер"
 	serverPrefix = "INCY: "
 	uuidPattern  = `[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}`
@@ -26,8 +26,11 @@ var (
 	// Match the provider in both system fields. The quoted name is user-defined.
 	incyService   = regexp.MustCompile(`^\s*\*\s+\(([A-Za-z ]+)\)\s+(` + uuidPattern + `)\s+VPN\s+\(llc\.itdev\.incy\)\s+".*"\s+\[VPN:llc\.itdev\.incy\]\s*$`)
 	activeService = regexp.MustCompile(`^\s*\*?\s*\((Connected|Connecting|Disconnecting|Reasserting)\)`)
-	trafficField  = regexp.MustCompile(`(?m)^\s*Bytes(In|Out)\s*:\s*([0-9]+)\s*$`)
-	shortcutLine  = regexp.MustCompile(`^(.+) \((` + uuidPattern + `)\)$`)
+	// Tailscale can coexist with INCY. Verify the provider in both fields,
+	// never the user-editable service name. Only INCY's UUID is actionable.
+	tailscaleService = regexp.MustCompile(`^\s*\*?\s*\([A-Za-z ]+\)\s+` + uuidPattern + `\s+VPN\s+\((io\.tailscale\.ipn\.(?:macos|macsys))\)\s+".*"\s+\[VPN:([^\]]+)\]\s*$`)
+	trafficField     = regexp.MustCompile(`(?m)^\s*Bytes(In|Out)\s*:\s*([0-9]+)\s*$`)
+	shortcutLine     = regexp.MustCompile(`^(.+) \((` + uuidPattern + `)\)$`)
 )
 
 type mobileVPN struct {
@@ -42,6 +45,9 @@ func parseMobileVPN(list string) (mobileVPN, error) {
 	for line := range strings.SplitSeq(list, "\n") {
 		m := incyService.FindStringSubmatch(line)
 		if m == nil {
+			if ts := tailscaleService.FindStringSubmatch(line); ts != nil && ts[1] == ts[2] {
+				continue
+			}
 			vpn.otherActive = vpn.otherActive || activeService.MatchString(line)
 			continue
 		}
@@ -70,9 +76,17 @@ func runMobileTool(path string, args ...string) (string, error) {
 	cmd.WaitDelay = time.Second
 	b, err := cmd.Output()
 	if err != nil {
+		if path == shortcuts && args[0] == "run" {
+			return "", errors.New("shortcut failed or cancelled; use mobile pick to select in INCY")
+		}
 		return "", errors.New("macOS command failed; check the INCY app and permissions")
 	}
 	return string(b), nil
+}
+
+func (run mobileRunner) openApp() error {
+	_, err := run("/usr/bin/open", "-b", "llc.itdev.incy")
+	return err
 }
 
 func (run mobileRunner) profile() (mobileVPN, error) {
@@ -105,13 +119,12 @@ func (run mobileRunner) status() (mobileVPN, error) {
 type mobileShortcut struct{ name, id string }
 
 func (s mobileShortcut) label() string {
-	if s.name == pickerName {
-		return "Выбрать сервер… (mobile pick)"
-	}
 	return strings.TrimPrefix(s.name, serverPrefix)
 }
 
-func (run mobileRunner) servers() ([]mobileShortcut, error) {
+// A saved shortcut can refer to an App Intent macOS cannot resolve.
+// Only look up the experimental picker when explicitly requested.
+func (run mobileRunner) listShortcuts(pickerOnly bool) ([]mobileShortcut, error) {
 	text, err := run(shortcuts, "list", "--show-identifiers")
 	if err != nil {
 		return nil, err
@@ -122,7 +135,11 @@ func (run mobileRunner) servers() ([]mobileShortcut, error) {
 		if m == nil {
 			continue
 		}
-		if m[1] != pickerName {
+		if pickerOnly {
+			if m[1] != pickerName {
+				continue
+			}
+		} else {
 			name, ok := strings.CutPrefix(m[1], serverPrefix)
 			if !ok || name == "" || name != plainText(name) || strings.TrimSpace(name) != name || strings.Contains(name, "://") || strings.HasPrefix(name, "-") {
 				continue
@@ -134,7 +151,7 @@ func (run mobileRunner) servers() ([]mobileShortcut, error) {
 }
 
 func (run mobileRunner) serverID(name string) (string, error) {
-	servers, err := run.servers()
+	servers, err := run.listShortcuts(name == pickerName)
 	if err != nil {
 		return "", err
 	}
@@ -223,9 +240,12 @@ func cmdMobile(args []string) (int, error) {
 	switch {
 	case args[0] == "tui" && len(args) == 1:
 		return run.tui()
-	case args[0] == "open" && len(args) == 1:
-		if _, err := run("/usr/bin/open", "-b", "llc.itdev.incy"); err != nil {
+	case (args[0] == "open" || args[0] == "pick") && len(args) == 1:
+		if err := run.openApp(); err != nil {
 			return 1, err
+		}
+		if args[0] == "pick" {
+			fmt.Println("Select a server in the INCY app on this Mac.")
 		}
 	case args[0] == "status" && (len(args) == 1 || len(args) == 2 && args[1] == "--ip"):
 		v, err := run.status()
@@ -244,17 +264,17 @@ func cmdMobile(args []string) (int, error) {
 			fmt.Println("  public IP (system route):", ip)
 		}
 	case args[0] == "ls" && len(args) == 1:
-		servers, err := run.servers()
+		servers, err := run.listShortcuts(false)
 		if err != nil {
 			return 1, err
 		}
 		if len(servers) == 0 {
-			fmt.Println("No server shortcuts. Create 'INCY: <name>' in Shortcuts or use mobile open.")
+			fmt.Println("No named server shortcuts. Use mobile pick to select in INCY.")
 		}
 		for _, s := range servers {
 			fmt.Println(s.label())
 		}
-	case args[0] == "on" || (args[0] == "off" || args[0] == "pick") && len(args) == 1:
+	case args[0] == "on", args[0] == "off" && len(args) == 1, args[0] == "pick" && len(args) == 2 && args[1] == "--shortcut":
 		var selection mobileShortcut
 		if args[0] == "pick" {
 			selection.name = pickerName

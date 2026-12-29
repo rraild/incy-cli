@@ -29,7 +29,7 @@ func (m *mobileView) refresh(run mobileRunner) {
 func (m *mobileView) reload(run mobileRunner) {
 	m.confirm, m.row, m.message = false, 0, ""
 	m.refresh(run)
-	servers, err := run.servers()
+	servers, err := run.listShortcuts(false)
 	m.servers = servers
 	if err != nil {
 		m.message = "Команды недоступны · o открыть INCY"
@@ -65,16 +65,16 @@ func (m *mobileView) frame(width, height int) string {
 	}
 	draw(muted, traffic)
 	rows := height - 4
-	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+1, rows)
+	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+2, rows)
 	for i := m.scroll; i < m.scroll+rows; i++ {
 		text, style := "", ""
 		switch {
 		case i == 0:
 			text = "Сервер из приложения"
-		case i <= len(m.servers):
-			text = m.servers[i-1].label()
 		case i == 1:
-			text, style = "Для выбора сервера нажми o", muted
+			text = "Выбрать сервер в приложении INCY"
+		case i <= len(m.servers)+1:
+			text = m.servers[i-2].label()
 		}
 		if i == m.row {
 			style = selected
@@ -82,13 +82,15 @@ func (m *mobileView) frame(width, height int) string {
 		draw(style, "  "+text)
 	}
 	action := "подключить VPN"
-	if m.row > 0 {
+	if m.row == 1 {
+		action = "открыть INCY"
+	} else if m.row > 1 {
 		action = "запустить команду"
 	} else if m.vpn.state == "Connected" {
 		action = "отключить VPN"
 	}
 	switch {
-	case m.problem != "":
+	case m.problem != "" && m.row != 1:
 		draw(warning, " "+m.problem)
 	case m.confirm:
 		draw(warning, " Enter: "+action+"?  Esc отмена")
@@ -105,6 +107,13 @@ func (m *mobileView) frame(width, height int) string {
 	return b.String() + "\x1b[J"
 }
 
+func (m *mobileView) openApp(run mobileRunner) {
+	m.message = "Выбери сервер в окне INCY"
+	if err := run.openApp(); err != nil {
+		m.message = err.Error()
+	}
+}
+
 func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 	key := ev.key
 	if key == keyText {
@@ -119,8 +128,8 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 			return false
 		}
 		var selection mobileShortcut
-		if m.row > 0 {
-			selection = m.servers[m.row-1]
+		if m.row > 1 {
+			selection = m.servers[m.row-2]
 		}
 		_, err := run.change(m.row > 0 || m.vpn.state == "Disconnected", selection, m.vpn.id)
 		m.message = "Запрос отправлен в macOS"
@@ -137,16 +146,18 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 	case keyUp:
 		m.row = max(0, m.row-1)
 	case keyDown:
-		m.row = min(len(m.servers), m.row+1)
+		m.row = min(len(m.servers)+1, m.row+1)
 	case keyRefresh:
 		m.reload(run)
 	case keyEnter:
+		if m.row == 1 {
+			m.openApp(run)
+			return false
+		}
 		m.confirm = m.vpn.id != "" && (m.vpn.state == "Connected" || m.vpn.state == "Disconnected")
 	default:
 		if ev.key == keyText && strings.ContainsRune("oOщЩ", ev.r) {
-			if _, err := run("/usr/bin/open", "-b", "llc.itdev.incy"); err != nil {
-				m.message = err.Error()
-			}
+			m.openApp(run)
 		}
 	}
 	return false
