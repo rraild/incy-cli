@@ -60,18 +60,45 @@ func TestUpdateVersionHelpers(t *testing.T) {
 	}
 }
 
+func TestExecutableAsset(t *testing.T) {
+	for _, tc := range []struct{ platform, arch, want string }{
+		{"windows", "amd64", "incy-cli.exe"},
+		{"linux", "amd64", "incy-cli-linux-amd64"},
+		{"linux", "arm64", "incy-cli-linux-arm64"},
+		{"darwin", "arm64", "incy-cli-darwin-arm64"},
+	} {
+		if got := executableAsset(tc.platform, tc.arch); got != tc.want {
+			t.Errorf("asset = %s, want %s", got, tc.want)
+		}
+	}
+}
+
+func TestUpdateMissingPlatform(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"tag_name":"v1.0.0","assets":[{"name":"other-platform","browser_download_url":"https://example.org/other"}]}`)
+	}))
+	defer api.Close()
+	for _, mode := range []updateMode{updateCheck, updateInstall} {
+		var out bytes.Buffer
+		changed, err := runUpdate(mode, "dev", "", api.URL, api.Client(), &out)
+		if changed || err == nil || !strings.Contains(err.Error(), releaseExeAsset) || strings.Contains(out.String(), "--install") {
+			t.Fatalf("unexpected platform fallback: %v, %v, %s", changed, err, out.String())
+		}
+	}
+}
+
 func releaseServer(t *testing.T, bin []byte, sums string, includeSums bool) *httptest.Server {
 	t.Helper()
 	if sums == "" {
 		h := sha256.Sum256(bin)
-		sums = fmt.Sprintf("%x  incy-cli.exe\n", h)
+		sums = fmt.Sprintf("%x  %s\n", h, releaseExeAsset)
 	}
 	var srv *httptest.Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/rraild/incy-cli/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		assets := []map[string]any{{
-			"name":                 "incy-cli.exe",
-			"browser_download_url": srv.URL + "/download/incy-cli.exe",
+			"name":                 releaseExeAsset,
+			"browser_download_url": srv.URL + "/download/" + releaseExeAsset,
 			"size":                 len(bin),
 		}}
 		if includeSums {
@@ -89,7 +116,7 @@ func releaseServer(t *testing.T, bin []byte, sums string, includeSums bool) *htt
 			"assets":       assets,
 		})
 	})
-	mux.HandleFunc("/download/incy-cli.exe", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/download/"+releaseExeAsset, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(bin)
 	})
 	mux.HandleFunc("/download/SHA256SUMS.txt", func(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +228,7 @@ func TestUpdateRejectsBrokenRelease(t *testing.T) {
 		}
 	}
 	// Wrong SHA-256.
-	bad := releaseServer(t, []byte("evil-binary"), strings.Repeat("0", 64)+"  incy-cli.exe\n", true)
+	bad := releaseServer(t, []byte("evil-binary"), strings.Repeat("0", 64)+"  "+releaseExeAsset+"\n", true)
 	if _, err := runUpdate(updateInstall, "v0.1.0", target, bad.URL, bad.Client(), io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("checksum mismatch accepted: %v", err)
 	}

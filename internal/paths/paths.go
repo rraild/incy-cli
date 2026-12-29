@@ -39,36 +39,8 @@ func Detect() Paths {
 			`C:\Program Files\INCY\app\resources\bin`,
 			`C:\Program Files (x86)\INCY\app\resources\bin`,
 		)
-	case "darwin":
-		hd, _ := os.UserHomeDir()
-		ld, _ := os.UserCacheDir()
-		p.PrefsDir = filepath.Join(hd, "Library", "Application Support", "incy")
-		p.DataDir = firstExisting(
-			filepath.Join(hd, "Library", "Application Support", "incy"),
-			filepath.Join(hd, ".incy"),
-		)
-		p.CoreDir = firstExisting(
-			"/Applications/INCY.app/Contents/app/resources/bin",
-			"/Applications/INCY.app/Contents/Resources/bin",
-			filepath.Join(ld, "incy", "core"),
-		)
-	default: // linux
-		hd, _ := os.UserHomeDir()
-		xdgData := os.Getenv("XDG_DATA_HOME")
-		if xdgData == "" {
-			xdgData = filepath.Join(hd, ".local", "share")
-		}
-		p.DataDir = filepath.Join(xdgData, "incy")
-		p.PrefsDir = firstExisting(
-			filepath.Join(hd, ".config", "incy"),
-			p.DataDir,
-		)
-		p.CoreDir = firstExisting(
-			"/opt/INCY/app/resources/bin",
-			"/opt/incy/app/resources/bin",
-			"/usr/lib/incy/bin",
-			filepath.Join(hd, ".local", "share", "incy", "bin"),
-		)
+	default:
+		p = desktopPaths(runtime.GOOS)
 	}
 
 	stateBase, err := os.UserCacheDir()

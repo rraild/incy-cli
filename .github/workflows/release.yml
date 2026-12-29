@@ -1,4 +1,4 @@
-name: Windows release
+name: Release
 
 on:
   push:
@@ -19,22 +19,64 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Test and build Windows x64
+      - name: Test Windows and build all platforms
         shell: pwsh
         run: ./scripts/release.ps1 -Version $env:GITHUB_REF_NAME
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-release
+          name: release
           if-no-files-found: error
           retention-days: 3
           path: |
             dist/incy-cli.exe
+            dist/incy-cli-linux-amd64
+            dist/incy-cli-linux-arm64
+            dist/incy-cli-darwin-arm64
             dist/SHA256SUMS.txt
             .github/release-notes.md
           include-hidden-files: true
 
-  publish:
+  test-unix:
     needs: build
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: artifacts
+      - name: Test native core bindings and release binary
+        run: |
+          test "$(go env GOOS)-$(go env GOARCH)" = "$TARGET"
+          command -v cc
+          go test -mod=readonly -count=1 ./...
+          go vet -mod=readonly ./...
+          bin="artifacts/dist/incy-cli-$TARGET"
+          chmod +x "$bin"
+          test "$("$bin" --version)" = "incy-cli $GITHUB_REF_NAME"
+          "$bin" --help
+
+  publish:
+    needs: [build, test-unix]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -42,12 +84,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-release
+          name: release
       - name: Verify checksum and publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum --check SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "incy-cli $GITHUB_REF_NAME · Windows x64" \
-            --notes-file .github/release-notes.md dist/incy-cli.exe dist/SHA256SUMS.txt
+            --verify-tag --title "incy-cli $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md dist/incy-cli.exe dist/incy-cli-linux-amd64 \
+            dist/incy-cli-linux-arm64 dist/incy-cli-darwin-arm64 dist/SHA256SUMS.txt

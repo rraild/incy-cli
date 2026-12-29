@@ -69,16 +69,16 @@ func swapExecutable(target, replacement string) error {
 		if os.IsNotExist(err) {
 			return os.Rename(replacement, target)
 		}
-		return fmt.Errorf("переместить текущий EXE в резервную копию: %w", err)
+		return fmt.Errorf("сохранить текущий файл в резервной копии: %w", err)
 	}
 	if err := os.Rename(replacement, target); err != nil {
 		_ = os.Rename(backup, target)
-		return fmt.Errorf("заменить EXE: %w", err)
+		return fmt.Errorf("заменить исполняемый файл: %w", err)
 	}
 	return nil
 }
 
-// installRelease downloads incy-cli.exe into the target directory, verifies
+// installRelease downloads the platform binary into the target directory, verifies
 // its SHA-256 against SHA256SUMS.txt, and swaps it in with a backup.
 func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
 	exeAsset, ok := rel.asset(releaseExeAsset)
@@ -114,7 +114,7 @@ func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".incy-cli-update-*.exe")
+	tmp, err := os.CreateTemp(dir, ".incy-cli-update-*")
 	if err != nil {
 		return fmt.Errorf("создать временный файл: %w", err)
 	}

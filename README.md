@@ -1,11 +1,17 @@
 # incy-cli
 
-Терминальный клиент INCY для Windows. Берёт серверы из локальной базы
-INCY Desktop и запускает установленное ядро `incycore.dll`. Для подключения
-через TUI открывать окно приложения не нужно. Нужна установленная версия
-INCY с `wintun.dll`, базой серверов и геоданными.
+Терминальный клиент INCY для Windows, Linux и macOS на Apple Silicon.
+Использует ядро, базу серверов и геоданные установленного INCY Desktop.
+После добавления подписки подключаться можно из терминала при закрытом Desktop.
 
-## Быстрый старт
+| Платформа | Файл | Режим |
+|---|---|---|
+| Windows x64 | `incy-cli.exe` | Системный TUN с `wintun.dll` или локальный прокси |
+| Linux x64 | `incy-cli-linux-amd64` | Локальный прокси, экспериментально |
+| Linux ARM64 | `incy-cli-linux-arm64` | Локальный прокси, экспериментально |
+| macOS Apple Silicon | `incy-cli-darwin-arm64` | Локальный прокси, экспериментально |
+
+## Быстрый старт: Windows
 
 **[Скачать incy-cli.exe для Windows x64](https://github.com/rraild/incy-cli/releases/latest/download/incy-cli.exe)** · [Все релизы и SHA-256](https://github.com/rraild/incy-cli/releases)
 
@@ -19,6 +25,54 @@ INCY с `wintun.dll`, базой серверов и геоданными.
 
 Для команд в PowerShell из папки с файлом используй `.\incy-cli.exe status --ip`.
 Программа запускается без Go и Git. Установка службы не добавляет EXE в PATH.
+
+## Быстрый старт: Linux и macOS
+
+Установи [INCY Desktop](https://github.com/INCY-DEV/incy-platforms/releases)
+для своей архитектуры и добавь подписку. Для Linux нужна система с glibc.
+Пока в релизе нет файла для нужной платформы, клиент можно собрать из
+корня репозитория с Go 1.26 или новее:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o incy-cli .
+```
+
+Если используешь готовую сборку, переименуй файл из таблицы в `incy-cli`.
+После проверки SHA-256 выполни из каталога с программой:
+
+```sh
+chmod +x ./incy-cli
+./incy-cli doctor
+./incy-cli ls
+./incy-cli
+```
+
+Выбери сервер и нажми Enter. Клавиша `q` оставляет прокси в фоне.
+Для подключения из командной строки есть `./incy-cli on`, для остановки —
+`./incy-cli off`. **Только приложения, настроенные на прокси, используют
+соединение CLI.** Системные маршруты не меняются. Узнай порты через
+`./incy-cli status`. Пример с обычным портом SOCKS5 и разрешением имён
+через прокси: `curl --proxy socks5h://127.0.0.1:10808 https://example.org`.
+Служба Windows и клавиша `i` на этих платформах недоступны.
+
+На Linux CLI ищет базу в `~/.local/share/incy`, настройки в `~/.config/incy`
+(учитывает `XDG_DATA_HOME` и `XDG_CONFIG_HOME`), библиотеку `libincycore.so`
+в том числе в `/opt/incy/lib/app/resources/bin`. На macOS данные обычно лежат
+в `~/Library/Application Support/incy`, а `libincycore.dylib` — внутри
+`/Applications/INCY.app`. Если `doctor` показывает `MISSING`, можно задать
+абсолютные пути к каталогам:
+
+- `INCY_DATA_DIR` — `incy.db`, `geo` и `geo_profiles`;
+- `INCY_PREFS_DIR` — `preferences.json` и `routing`;
+- `INCY_CORE_DIR` — каталог с библиотекой ядра. Для переносного Linux-архива,
+  например: `export INCY_CORE_DIR="$HOME/incy/lib/app/resources/bin"`.
+
+Состояние CLI и избранное хранятся в `~/.cache/incy-cli` на Linux
+(`XDG_CACHE_HOME`) или `~/Library/Caches/incy-cli` на macOS. Проверка
+процессов перед `sub refresh` требует `/bin/ps`. Перед записью закрой Desktop.
+Работа с реальным ядром и подпиской на этих ОС пока не подтверждена.
+
+## Управление в терминале
 
 Enter на другом сервере останавливает прежнее подключение CLI и запускает
 новое. При смене сервера есть перерыв в работе VPN. Клавиша `p` запускает
@@ -227,12 +281,13 @@ GitHub (`rraild/incy-cli`) и сравнивает его тег с версие
 флагов (и с `--check`) она только проверяет наличие обновления и печатает
 ссылку на релиз. Для сборки `dev` выводится последний тег релиза.
 
-- `incy-cli update --install` скачивает `incy-cli.exe` и `SHA256SUMS.txt`,
-  проверяет SHA-256 скачанного файла и заменяет текущий EXE. Предыдущий
-  файл сохраняется рядом как `incy-cli.exe.old`. Перезапусти `incy-cli`,
+- `incy-cli update --install` скачивает сборку для своей ОС и архитектуры
+  и `SHA256SUMS.txt`, проверяет SHA-256 и заменяет текущий файл. Если нужной
+  сборки в релизе нет, обновление останавливается. Предыдущий файл сохраняется
+  рядом с суффиксом `.old`. Перезапусти `incy-cli`,
   чтобы использовать новую версию; активное подключение CLI продолжит
   работать на старой версии до переподключения.
-- `incy-cli update --rollback` возвращает предыдущий EXE из `.old`.
+- `incy-cli update --rollback` возвращает предыдущую сборку из `.old`.
   Повторный вызов меняет файлы обратно. Если резервной копии нет, команда
   сообщает об ошибке.
 - Служба `IncyCliTunnel` использует отдельную копию EXE в
@@ -249,8 +304,11 @@ GitHub (`rraild/incy-cli`) и сравнивает его тег с версие
 Скрипт копирует программу в `%LOCALAPPDATA%\Programs\incy-cli` и добавляет
 каталог в пользовательский PATH. В новом терминале будет доступна команда `incy-cli`.
 
-При отправке тега вида `v0.1.0` GitHub Actions запускает тесты на Windows,
-собирает клиент для Windows x64 и публикует EXE и `SHA256SUMS.txt`.
+При отправке тега вида `v0.1.0` GitHub Actions собирает четыре файла,
+запускает тесты на Windows, Linux x64/ARM64 и macOS ARM64 и проверяет запуск
+каждой сборки. Для проверки вызовов библиотеки в Unix тест компилирует
+локальную заглушку через `cc`. После успешных проверок публикуются четыре
+клиента и общий `SHA256SUMS.txt`.
 Локальная сборка релиза в PowerShell 7 выполняется командой
 `.\scripts\release.ps1 -Version v0.1.0`. Проверить номер версии можно
 командой `.\dist\incy-cli.exe --version`.
@@ -266,7 +324,7 @@ go build -o incy.exe .
 
 `smoke.ps1` проверяет прокси с реальным сервером и требует отсутствия
 запущенного CLI-демона. Действующий TUN приложения можно оставить включённым.
-Для проверки системного TUN выполни шаги из раздела «Быстрый старт»,
+Для проверки системного TUN выполни шаги из раздела «Быстрый старт: Windows»,
 затем проверь, что после `off` маршруты CLI исчезли. При ошибке службы проверь `incy-cli service status` и `incy-cli service check`.
 Журнал отдельного демона находится в `%LOCALAPPDATA%\incy-cli\daemon.log`. Файл `daemon.json` содержит
 токен управления, его не следует публиковать.
@@ -305,7 +363,8 @@ IncycoreFreeString(p)
 - **Windows**: `syscall.LoadDLL` + `FindProc` **at call time**. A cached
   `*syscall.Proc` across calls crashes the DLL's Go runtime (nil deref
   in the export's second asmcgocall) — FindProc per call is the fix.
-- **Unix/macOS**: cgo `dlopen`/`dlsym`, same C API.
+- **Linux/macOS**: `purego` uses `dlopen`/`dlsym` for the same C API.
+  The client builds with `CGO_ENABLED=0` and loads the Desktop library at runtime.
 
 ### Database
 
@@ -351,11 +410,6 @@ Traps worth knowing:
 `incy://` URLs for bridging to the GUI: `connect|open`, `disconnect|
 close`, `toggle`, `import/{base64}`, `add/{url}`, `routing/add`, and a
 `crypt1` variant. Used by `incy-cli import`.
-
-## Platforms
-
-Windows uses the installed INCY DLLs. Linux/macOS use cgo and local
-proxy mode. Linux runtime and macOS runtime are untested.
 
 ## Tools
 

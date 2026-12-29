@@ -35,7 +35,7 @@ type Status struct {
 // StateDir returns the CLI state directory, creating it when needed.
 func StateDir() (string, error) {
 	p := paths.Detect()
-	if err := os.MkdirAll(p.StateDir, 0o755); err != nil {
+	if err := os.MkdirAll(p.StateDir, 0o700); err != nil {
 		return "", err
 	}
 	return p.StateDir, nil
@@ -158,7 +158,7 @@ func Spawn(opts SpawnOpts) (*Status, error) {
 		return nil, err
 	}
 	logPath := logFilePath()
-	logF, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	logF, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}

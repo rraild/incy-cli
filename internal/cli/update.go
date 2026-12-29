@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"incy-cli/internal/bridge"
@@ -15,11 +16,19 @@ import (
 const (
 	updateRepo       = "rraild/incy-cli"
 	defaultUpdateAPI = "https://api.github.com"
-	releaseExeAsset  = "incy-cli.exe"
 	releaseSumAsset  = "SHA256SUMS.txt"
 )
 
 var updateClient = &http.Client{Timeout: 2 * time.Minute}
+
+var releaseExeAsset = executableAsset(runtime.GOOS, runtime.GOARCH)
+
+func executableAsset(platform, arch string) string {
+	if platform == "windows" && arch == "amd64" {
+		return "incy-cli.exe"
+	}
+	return "incy-cli-" + platform + "-" + arch
+}
 
 type updateMode int
 
@@ -58,6 +67,11 @@ func runUpdate(mode updateMode, current, exe, apiBase string, client *http.Clien
 	}
 	fmt.Fprintln(out)
 	newer := newerVersion(latest, current)
+	if newer {
+		if asset, ok := rel.asset(releaseExeAsset); !ok || asset.URL == "" {
+			return false, fmt.Errorf("в релизе %s нет %s для этой платформы", latest, releaseExeAsset)
+		}
+	}
 	if mode == updateCheck {
 		switch {
 		case newer && current == "dev":

@@ -4,7 +4,7 @@
 // the CLI.
 //
 // On Windows the core is a plain PE DLL loaded through syscall.LazyDLL.
-// On macOS/Linux it is loaded with dlopen/dlsym (cgo).
+// On macOS/Linux it is loaded with dlopen/dlsym through purego.
 package bridge
 
 import (
@@ -33,7 +33,7 @@ type Core interface {
 	// PingConfig measures latency by running a server's full xray config
 	// directly (the same probe the app uses for list latencies).
 	PingConfig(configJSON string, timeoutSec int, testURL string) (int64, error)
-	// Close unloads the library.
+	// Close releases client resources. The Go shared runtime stays loaded.
 	Close() error
 }
 

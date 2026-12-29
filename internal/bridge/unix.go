@@ -1,179 +1,159 @@
-//go:build !windows
+//go:build linux || darwin
 
 package bridge
-
-/*
-#include <dlfcn.h>
-#include <stdlib.h>
-
-// Native incycore API (same exports as incycore.dll; signatures recovered
-// from the app's JNA bindings).
-typedef struct {
-    void* handle;
-    void  (*initMemory)(void);
-    char* (*version)(void);
-    void  (*setAssets)(const char*);
-    char* (*xrayStart)(const char*);
-    char* (*xrayStop)(void);
-    int   (*xrayRunning)(void);
-    char* (*pingProxy)(int, const char*, const char*, long long*);
-    char* (*pingConfig)(const char*, int, const char*, const char*, long long*);
-    void  (*freeString)(char*);
-} incycore_t;
-
-static incycore_t* incy_open(const char* path) {
-    void* h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!h) return NULL;
-    incycore_t* c = calloc(1, sizeof(incycore_t));
-    if (!c) { dlclose(h); return NULL; }
-    c->initMemory  = (void  (*)(void))                      dlsym(h, "IncycoreInitMemory");
-    c->version     = (char* (*)(void))                     dlsym(h, "IncycoreVersion");
-    c->setAssets   = (void  (*)(const char*))               dlsym(h, "IncycoreSetAssetsPath");
-    c->xrayStart   = (char* (*)(const char*))               dlsym(h, "IncycoreXrayStart");
-    c->xrayStop    = (char* (*)(void))                      dlsym(h, "IncycoreXrayStop");
-    c->xrayRunning = (int   (*)(void))                      dlsym(h, "IncycoreXrayIsRunning");
-    c->pingProxy   = (char* (*)(int, const char*, const char*, long long*)) dlsym(h, "IncycorePingProxy");
-    c->pingConfig  = (char* (*)(const char*, int, const char*, const char*, long long*)) dlsym(h, "IncycorePingConfig");
-    c->freeString  = (void  (*)(char*))                     dlsym(h, "IncycoreFreeString");
-    return c;
-}
-
-static char* incy_version(incycore_t* c)   { return c->version(); }
-static void  incy_assets(incycore_t* c, const char* d) { c->setAssets(d); }
-static char* incy_start(incycore_t* c, const char* cfg) { return c->xrayStart(cfg); }
-static char* incy_stop(incycore_t* c)      { return c->xrayStop(); }
-static int   incy_running(incycore_t* c)   { return c->xrayRunning(); }
-static char* incy_ping(incycore_t* c, int to, const char* a, const char* t, long long* ms) {
-    return c->pingProxy(to, a, t, ms);
-}
-static char* incy_pingcfg(incycore_t* c, const char* cfg, int to, const char* t, const char* a, long long* ms) {
-    return c->pingConfig(cfg, to, t, a, ms);
-}
-*/
-import "C"
 
 import (
 	"errors"
 	"fmt"
-	"unsafe"
+	"path/filepath"
+	"sync"
+
+	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
 )
 
+// C int is 32 bits on both amd64 and arm64. Keep char* results as
+// pointers until their contents have been copied and freed.
 type unixCore struct {
-	c *C.incycore_t
+	version    func() *byte
+	assets     func(string)
+	start      func(string) *byte
+	stop       func() *byte
+	running    func() int32
+	ping       func(int32, string, string, *int64) *byte
+	pingConfig func(string, int32, string, string, *int64) *byte
+	free       func(*byte)
 }
 
-func openCore(libPath string) (Core, error) {
-	cp := C.CString(libPath)
-	defer C.free(unsafe.Pointer(cp))
-	c := C.incy_open(cp)
-	if c == nil {
-		msg := "dlopen failed"
-		if e := C.dlerror(); e != nil {
-			msg = C.GoString(e)
+// A Go c-shared library has its own runtime and background threads. Keep
+// it mapped for the process lifetime, including between TUI ping batches.
+var loadedCore struct {
+	sync.Mutex
+	path   string
+	handle uintptr
+	core   *unixCore
+}
+
+// Caller holds loadedCore.Mutex.
+func loadLibrary(path string) (uintptr, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return 0, err
+	}
+	if loadedCore.handle != 0 {
+		if abs != loadedCore.path {
+			return 0, errors.New("another INCY core is already loaded")
 		}
-		return nil, fmt.Errorf("dlopen %s: %s", libPath, msg)
+		return loadedCore.handle, nil
 	}
-	if c.version == nil {
-		C.dlclose(c.handle)
-		C.free(unsafe.Pointer(c))
-		return nil, errors.New("incycore exports missing (IncycoreVersion not found)")
+	h, err := purego.Dlopen(abs, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	if err != nil {
+		return 0, fmt.Errorf("load %s: %w", abs, err)
 	}
-	if c.initMemory != nil {
-		// cgo maps C function-pointer struct fields to *[0]byte;
-		// the field value is the function address.
-		(*(*func())(unsafe.Pointer(c.initMemory)))()
-	}
-	return &unixCore{c: c}, nil
+	loadedCore.path, loadedCore.handle = abs, h
+	return h, nil
 }
 
-// readString copies and (optionally) frees a returned char*.
-func (u *unixCore) readString(ptr *C.char) string {
+func openCore(path string) (Core, error) {
+	loadedCore.Lock()
+	defer loadedCore.Unlock()
+	h, err := loadLibrary(path)
+	if err != nil {
+		return nil, err
+	}
+	if loadedCore.core != nil {
+		return loadedCore.core, nil
+	}
+	c := new(unixCore)
+	var initMemory func()
+	for _, export := range []struct {
+		name string
+		dst  any
+	}{
+		{"IncycoreInitMemory", &initMemory},
+		{"IncycoreFreeString", &c.free},
+		{"IncycoreVersion", &c.version},
+		{"IncycoreSetAssetsPath", &c.assets},
+		{"IncycoreXrayStart", &c.start},
+		{"IncycoreXrayStop", &c.stop},
+		{"IncycoreXrayIsRunning", &c.running},
+		{"IncycorePingProxy", &c.ping},
+		{"IncycorePingConfig", &c.pingConfig},
+	} {
+		addr, err := purego.Dlsym(h, export.name)
+		if err != nil {
+			return nil, fmt.Errorf("incycore export %s: %w", export.name, err)
+		}
+		purego.RegisterFunc(export.dst, addr)
+	}
+	initMemory()
+	loadedCore.core = c
+	return c, nil
+}
+
+func (c *unixCore) readString(ptr *byte) string {
 	if ptr == nil {
 		return ""
 	}
-	s := C.GoString(ptr)
-	if u.c.freeString != nil {
-		(*(*func(*C.char))(unsafe.Pointer(u.c.freeString)))(ptr)
-	}
-	return s
+	defer c.free(ptr)
+	return unix.BytePtrToString(ptr)
 }
 
-func (u *unixCore) Version() (string, error) {
-	ptr := C.incy_version(u.c)
-	if ptr == nil {
-		return "", fmt.Errorf("IncycoreVersion returned NULL")
+func (c *unixCore) Version() (string, error) {
+	p := c.version()
+	if p == nil {
+		return "", errors.New("IncycoreVersion returned NULL")
 	}
-	return u.readString(ptr), nil
+	return c.readString(p), nil
 }
 
-func (u *unixCore) SetAssetsPath(dir string) error {
-	cd := C.CString(dir)
-	defer C.free(unsafe.Pointer(cd))
-	C.incy_assets(u.c, cd)
+func (c *unixCore) SetAssetsPath(dir string) error {
+	c.assets(dir)
 	return nil
 }
+func (c *unixCore) IsRunning() bool { return c.running() != 0 }
+func (c *unixCore) Close() error    { return nil }
 
-func (u *unixCore) Start(configJSON string) error {
-	cc := C.CString(configJSON)
-	defer C.free(unsafe.Pointer(cc))
-	msg := u.readString(C.incy_start(u.c, cc))
-	if C.incy_running(u.c) != 0 {
+func (c *unixCore) Start(cfg string) error {
+	msg := c.readString(c.start(cfg))
+	if c.IsRunning() {
 		return nil
 	}
-	if msg != "" {
-		return fmt.Errorf("xray start: %s", msg)
+	if msg == "" {
+		msg = "not running"
 	}
-	return fmt.Errorf("xray start failed (not running)")
+	return fmt.Errorf("xray start: %s", msg)
 }
 
-func (u *unixCore) Stop() error {
-	msg := u.readString(C.incy_stop(u.c))
-	if C.incy_running(u.c) == 0 || msg == "" {
+func (c *unixCore) Stop() error {
+	msg := c.readString(c.stop())
+	if !c.IsRunning() {
 		return nil
+	}
+	if msg == "" {
+		msg = "still running"
 	}
 	return fmt.Errorf("xray stop: %s", msg)
 }
 
-func (u *unixCore) IsRunning() bool {
-	return C.incy_running(u.c) != 0
+func (c *unixCore) Ping(addr, url string, timeout int) (int64, error) {
+	var ms int64
+	msg := c.readString(c.ping(int32(timeout), addr, url, &ms))
+	return pingResult(ms, msg)
 }
 
-func (u *unixCore) Ping(proxyAddr, testURL string, timeoutSec int) (int64, error) {
-	var ms C.longlong
-	a := C.CString(proxyAddr)
-	defer C.free(unsafe.Pointer(a))
-	t := C.CString(testURL)
-	defer C.free(unsafe.Pointer(t))
-	msg := u.readString(C.incy_ping(u.c, C.int(timeoutSec), a, t, &ms))
+func (c *unixCore) PingConfig(cfg string, timeout int, url string) (int64, error) {
+	var ms int64
+	msg := c.readString(c.pingConfig(cfg, int32(timeout), url, "", &ms))
+	return pingResult(ms, msg)
+}
+
+func pingResult(ms int64, msg string) (int64, error) {
 	if ms > 0 {
-		return int64(ms), nil
+		return ms, nil
 	}
-	if msg != "" {
-		return 0, errors.New(msg)
+	if msg == "" {
+		msg = "ping failed (no latency reported)"
 	}
-	return 0, fmt.Errorf("ping failed (no latency reported)")
-}
-
-func (u *unixCore) PingConfig(configJSON string, timeoutSec int, testURL string) (int64, error) {
-	var ms C.longlong
-	cc := C.CString(configJSON)
-	defer C.free(unsafe.Pointer(cc))
-	t := C.CString(testURL)
-	defer C.free(unsafe.Pointer(t))
-	a := C.CString("")
-	defer C.free(unsafe.Pointer(a))
-	msg := u.readString(C.incy_pingcfg(u.c, cc, C.int(timeoutSec), t, a, &ms))
-	if ms > 0 {
-		return int64(ms), nil
-	}
-	if msg != "" {
-		return 0, errors.New(msg)
-	}
-	return 0, fmt.Errorf("ping failed (no latency reported)")
-}
-
-func (u *unixCore) Close() error {
-	C.dlclose(u.c.handle)
-	C.free(unsafe.Pointer(u.c))
-	return nil
+	return 0, errors.New(msg)
 }

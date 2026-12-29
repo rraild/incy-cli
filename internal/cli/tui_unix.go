@@ -1,52 +1,42 @@
-//go:build !windows
+//go:build linux || darwin
 
 package cli
 
 import (
 	"os"
-	"syscall"
-	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
-// isTTY reports whether stdin is a terminal.
 func isTTY() bool {
-	var t termios
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(),
-		ioctlReadTermios, uintptr(unsafe.Pointer(&t)))
-	return errno == 0
+	for _, f := range []*os.File{os.Stdin, os.Stdout} {
+		if _, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
-// rawMode puts the terminal into raw key mode (no canonical line
-// buffering, no echo). Returns a restore func; a non-terminal stdin
-// degrades to cooked.
 func rawMode() (func(), error) {
-	fd := os.Stdin.Fd()
-	var old termios
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd,
-		ioctlReadTermios, uintptr(unsafe.Pointer(&old))); errno != 0 {
-		return func() {}, nil
+	fd := int(os.Stdin.Fd())
+	old, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
+	if err != nil {
+		return nil, err
 	}
-	raw := old
-	raw.Lflag &^= isig | icanon | echo
-	raw.Cc[vmin] = 1
-	raw.Cc[vtime] = 0
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd,
-		ioctlWriteTermios, uintptr(unsafe.Pointer(&raw))); errno != 0 {
-		return func() {}, errno
+	raw := *old
+	raw.Lflag &^= unix.ISIG | unix.ICANON | unix.ECHO | unix.IEXTEN
+	raw.Iflag &^= unix.IXON | unix.ICRNL
+	raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
+	if err := unix.IoctlSetTermios(fd, ioctlWriteTermios, &raw); err != nil {
+		return nil, err
 	}
-	return func() {
-		syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlWriteTermios,
-			uintptr(unsafe.Pointer(&old)))
-	}, nil
+	return func() { _ = unix.IoctlSetTermios(fd, ioctlWriteTermios, old) }, nil
 }
 
-// termSize returns the terminal size in cells.
 func termSize() (w, h int) {
-	var ws struct{ rows, cols, xpix, ypix uint16 }
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(),
-		tiocgwinsz, uintptr(unsafe.Pointer(&ws)))
-	if errno != 0 || ws.cols == 0 || ws.rows == 0 {
+	ws, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ)
+	if err != nil || ws.Col == 0 || ws.Row == 0 {
 		return 100, 30
 	}
-	return int(ws.cols), int(ws.rows)
+	return int(ws.Col), int(ws.Row)
 }

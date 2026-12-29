@@ -97,7 +97,7 @@ Usage:
   incy-cli [tui] [--proxy]    interactive server picker (Windows defaults to TUN)
   incy-cli ls                 list servers
   incy-cli use <server>       change the app's selected server
-  incy-cli on [server]        connect with TUN on Windows
+  incy-cli on [server]        Windows: TUN; Linux/macOS: local SOCKS5 + HTTP
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
   incy-cli off                disconnect the CLI daemon only
   incy-cli route [domain]    show the INCY routing profile or test a domain offline
@@ -113,10 +113,13 @@ Usage:
   incy-cli service [action]   install, status, check, refresh, remove (Windows)
   incy-cli --version          show the installed client version
   incy-cli update [--install|--rollback]
-                              check GitHub Releases, verify SHA-256 and update this EXE
+                              check GitHub Releases, verify SHA-256 and update this binary
   incy-cli doctor             check installation and runtime
 
 Match a server by id prefix, name or substring.
+Linux/macOS: configure applications to use the loopback ports shown by status.
+  For custom Desktop locations set INCY_DATA_DIR, INCY_PREFS_DIR, INCY_CORE_DIR
+  to absolute directories containing incy.db, preferences.json and libincycore.
 TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
      r to reload, q or Esc to quit and leave the connection running.
      / search, f favorite, v only favorites, s sort by ping,
