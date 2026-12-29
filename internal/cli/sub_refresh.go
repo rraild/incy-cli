@@ -7,8 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,15 +41,9 @@ type subRefreshEnv struct {
 func defaultSubRefreshEnv() subRefreshEnv {
 	p := paths.Detect()
 	return subRefreshEnv{
-		dbPath:           p.DBPath(),
-		backupDir:        filepath.Join(p.StateDir, "backups"),
-		fetch:            defaultSubFetcher,
-		guiRunning:       guiRunning,
-		cliConnected:     func() bool { return bridge.ReadStatus() != nil },
-		serviceInstalled: bridge.ServiceInstalled,
-		now:              time.Now,
-		timeout:          time.Minute,
-		out:              os.Stdout,
+		dbPath:    p.DBPath(),
+		backupDir: filepath.Join(p.StateDir, "backups"),
+		out:       os.Stdout,
 	}
 }
 
@@ -101,9 +93,7 @@ func parseRefreshArgs(args []string) (string, refreshOptions, error) {
 	return selector, opts, nil
 }
 
-// runSubRefresh fetches every selected subscription first, then updates the
-// database in one transaction. Nothing is written if any fetch or parse fails.
-func runSubRefresh(env subRefreshEnv, selector string) error {
+func (env *subRefreshEnv) defaults() {
 	if env.out == nil {
 		env.out = io.Discard
 	}
@@ -125,7 +115,12 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 	if env.serviceInstalled == nil {
 		env.serviceInstalled = bridge.ServiceInstalled
 	}
+}
 
+// runSubRefresh fetches every selected subscription first, then updates the
+// database in one transaction. Nothing is written if any fetch or parse fails.
+func runSubRefresh(env subRefreshEnv, selector string) error {
+	env.defaults()
 	if err := refreshPrecondition(env); err != nil {
 		return err
 	}
@@ -144,58 +139,16 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 		return err
 	}
 
-	var updates []incydb.SubscriptionUpdate
-	var failures []string
-	partial := false
-	for i := range targets {
-		s := &targets[i]
-		name := subLabel(s.Name)
-		fmt.Fprintf(env.out, "Загружаю «%s»...\n", name)
-		ctx, cancel := context.WithTimeout(context.Background(), env.timeout)
-		res, err := env.fetch(ctx, s.URL, subs.SplitFallbackHosts(s.FallbackHosts))
-		cancel()
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: %v", name, err))
-			continue
-		}
-		parsed, err := subs.ParseResponse(res.Body, res.Headers)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: %v", name, err))
-			continue
-		}
-		upd, err := buildSubscriptionUpdate(s.ID, parsed)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("«%s»: не удалось собрать конфигурацию", name))
-			continue
-		}
-		if parsed.Skipped > 0 {
-			partial = true
-			fmt.Fprintf(env.out, "  пропущено ссылок: %d (%s)\n", parsed.Skipped, formatSkipReasons(parsed.SkippedBy))
-		}
-		upd.Source = s
-		upd.ReplaceGroups = env.replaceGroups
-		updates = append(updates, upd)
+	updates, partial, err := env.downloadSubscriptions(targets)
+	if err != nil {
+		return err
 	}
-	if len(failures) > 0 {
-		return fmt.Errorf("обновление отменено, база не изменена: %s", strings.Join(failures, "; "))
-	}
-
 	now := env.now()
 	preview, err := db.PreviewSubscriptions(updates, now)
 	if err != nil {
 		return fmt.Errorf("проверка на копии базы: %w", err)
 	}
-	groups := 0
-	for _, r := range preview {
-		groups += r.GroupsRemoved
-	}
-	var required []string
-	if groups > 0 && !env.replaceGroups {
-		required = append(required, "--replace-groups")
-	}
-	if partial && !env.allowPartial {
-		required = append(required, "--allow-partial")
-	}
+	required := env.requiredFlags(preview, partial)
 	if env.dryRun || len(required) > 0 {
 		fmt.Fprintln(env.out, "Предпросмотр: база не изменена. При записи:")
 		for i, r := range preview {
@@ -211,6 +164,25 @@ func runSubRefresh(env subRefreshEnv, selector string) error {
 		return fmt.Errorf("обновление отменено: требуется подтверждение (%s)", strings.Join(required, " "))
 	}
 
+	return env.writeSubscriptions(targets, updates, now)
+}
+
+func (env subRefreshEnv) requiredFlags(preview []incydb.RefreshResult, partial bool) []string {
+	groups := 0
+	for _, r := range preview {
+		groups += r.GroupsRemoved
+	}
+	var required []string
+	if groups > 0 && !env.replaceGroups {
+		required = append(required, "--replace-groups")
+	}
+	if partial && !env.allowPartial {
+		required = append(required, "--allow-partial")
+	}
+	return required
+}
+
+func (env subRefreshEnv) writeSubscriptions(targets []incydb.Subscription, updates []incydb.SubscriptionUpdate, now time.Time) error {
 	// The desktop app may have been started while the network request was in
 	// flight; re-check immediately before opening the live database.
 	if err := refreshPrecondition(env); err != nil {
@@ -274,134 +246,4 @@ func createBackup(db *incydb.WDB, dir string, now time.Time) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("не удалось выбрать свободное имя резервной копии")
-}
-
-func formatSkipReasons(by map[string]int) string {
-	keys := make([]string, 0, len(by))
-	for k := range by {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("%s: %d", k, by[k]))
-	}
-	return strings.Join(parts, ", ")
-}
-
-func selectSubscriptions(subsList []incydb.Subscription, selector string) ([]incydb.Subscription, error) {
-	if len(subsList) == 0 {
-		return nil, fmt.Errorf("подписки не найдены")
-	}
-	q := strings.TrimSpace(selector)
-	if q == "" || strings.EqualFold(q, "all") {
-		var out []incydb.Subscription
-		for _, s := range subsList {
-			if s.IsEnabled {
-				out = append(out, s)
-			}
-		}
-		if len(out) == 0 {
-			return nil, fmt.Errorf("нет включённых подписок; укажи номер или имя")
-		}
-		return out, nil
-	}
-	number := strings.HasPrefix(q, "#")
-	q = strings.TrimPrefix(q, "#")
-	if n, err := strconv.Atoi(q); err == nil && (number || len(q) < 8) {
-		if n < 1 || n > len(subsList) {
-			return nil, fmt.Errorf("нет подписки #%d (доступно 1–%d)", n, len(subsList))
-		}
-		return []incydb.Subscription{subsList[n-1]}, nil
-	}
-	if number {
-		return nil, fmt.Errorf("после # укажи номер подписки")
-	}
-	lq := strings.ToLower(q)
-	// Exact id first, then a unique long prefix.
-	for _, s := range subsList {
-		if s.ID == q {
-			return []incydb.Subscription{s}, nil
-		}
-	}
-	if len(q) >= 8 {
-		var matched []incydb.Subscription
-		for _, s := range subsList {
-			if strings.HasPrefix(strings.ToLower(s.ID), lq) {
-				matched = append(matched, s)
-			}
-		}
-		if len(matched) == 1 {
-			return matched, nil
-		}
-		if len(matched) > 1 {
-			return nil, fmt.Errorf("несколько подписок подходят под ID: %s; укажи номер", formatSubCandidates(matched))
-		}
-	}
-	var exact, candidates []incydb.Subscription
-	for _, s := range subsList {
-		if strings.EqualFold(s.Name, q) {
-			exact = append(exact, s)
-		} else if strings.Contains(strings.ToLower(s.Name), lq) {
-			candidates = append(candidates, s)
-		}
-	}
-	if len(exact) > 0 {
-		candidates = exact
-	}
-	switch len(candidates) {
-	case 0:
-		return nil, fmt.Errorf("подписка не найдена")
-	case 1:
-		return candidates, nil
-	default:
-		return nil, fmt.Errorf("найдено несколько подписок: %s; укажи номер", formatSubCandidates(candidates))
-	}
-}
-
-func formatSubCandidates(list []incydb.Subscription) string {
-	parts := make([]string, 0, len(list))
-	for _, s := range list {
-		id := s.ID
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		parts = append(parts, fmt.Sprintf("«%s» (%s)", subLabel(s.Name), id))
-	}
-	return strings.Join(parts, ", ")
-}
-
-func buildSubscriptionUpdate(subID string, parsed subs.Parsed) (incydb.SubscriptionUpdate, error) {
-	upd := incydb.SubscriptionUpdate{
-		SubscriptionID: subID,
-		SupportURL:     parsed.Meta.SupportURL,
-		WebPageURL:     parsed.Meta.WebPageURL,
-		AnnounceURL:    parsed.Meta.AnnounceURL,
-		Announce:       parsed.Meta.Announce,
-	}
-	if parsed.Meta.HasUserInfo {
-		ui := parsed.Meta.UserInfo
-		upd.UserInfo = &incydb.UserInfoUpdate{
-			Upload: ui.Upload, Download: ui.Download, Total: ui.Total, Expire: ui.Expire,
-		}
-	}
-	for _, s := range parsed.Servers {
-		full, err := subs.BuildFullConfig(s)
-		if err != nil {
-			return upd, err
-		}
-		upd.Servers = append(upd.Servers, incydb.ServerInput{
-			Name: s.Name, Address: s.Address, Port: s.Port, Protocol: s.Protocol,
-			UUID: s.UUID, Password: s.Password, Method: s.Method, Flow: s.Flow,
-			Encryption: s.Encryption, AlterID: s.AlterID,
-			Network: s.Network, Security: s.Security, SNI: s.SNI,
-			Fingerprint: s.Fingerprint, PublicKey: s.PublicKey, ShortID: s.ShortID,
-			SpiderX: s.SpiderX, Path: s.Path, Host: s.Host,
-			ServiceName: s.ServiceName, Authority: s.Authority, ALPN: s.ALPN,
-			HeaderType: s.HeaderType, XHTTPMode: s.XHTTPMode, XHTTPExtra: s.XHTTPExtra,
-			Finalmask: s.Finalmask, Hy2Obfs: s.Hy2Obfs, Hy2ObfsPass: s.Hy2ObfsPass,
-			Hy2UpMbps: s.Hy2UpMbps, Hy2DownMbps: s.Hy2DownMbps, FullConfig: full,
-		})
-	}
-	return upd, nil
 }

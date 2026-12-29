@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode"
 
 	"github.com/rivo/uniseg"
 )
@@ -17,63 +16,6 @@ const (
 	warning  = "\x1b[93m"
 	selected = "\x1b[30;106m"
 )
-
-// Treat profile names and native error messages as plain text, never VT.
-func fit(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	width := uniseg.StringWidth(s)
-	if width <= n {
-		return s + strings.Repeat(" ", n-width)
-	}
-	g := uniseg.NewGraphemes(s)
-	end, used := 0, 0
-	for g.Next() {
-		if used+g.Width() >= n {
-			break
-		}
-		used += g.Width()
-		_, end = g.Positions()
-	}
-	return s[:end] + "…" + strings.Repeat(" ", n-used-1)
-}
-
-// clip shortens plain text to at most n terminal cells, strips control
-// characters and adds an ellipsis when something was cut.
-func clip(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	if n <= 0 {
-		return ""
-	}
-	if uniseg.StringWidth(s) <= n {
-		return s
-	}
-	if n == 1 {
-		return "…"
-	}
-	g := uniseg.NewGraphemes(s)
-	end, used := 0, 0
-	for g.Next() {
-		if used+g.Width() > n-1 {
-			break
-		}
-		used += g.Width()
-		_, end = g.Positions()
-	}
-	return s[:end] + "…"
-}
 
 func (m *tuiModel) render() {
 	w, h := termSize()
@@ -96,6 +38,22 @@ func (m *tuiModel) frame(width, height int) string {
 		draw(warning, " Увеличь окно · q выход")
 		return b.String() + "\x1b[J"
 	}
+	draw(m.header(w))
+	rows := height - 5
+	m.scroll = scrollOffset(m.scroll, m.idx, m.rows(), rows)
+	if m.pickRouting {
+		m.drawProfiles(draw, w, rows)
+	} else {
+		m.drawServers(draw, w, rows)
+	}
+	draw(m.statusLine(w))
+	draw(m.profileLine(w))
+	draw(accent, m.helpLine(w))
+	// An absolute position per row and no trailing LF prevent scrolling.
+	return b.String() + "\x1b[J"
+}
+
+func (m *tuiModel) header(w int) (string, string) {
 	state, mode, color := "отключено", "PROXY", accent
 	if m.tun {
 		mode = "TUN"
@@ -130,100 +88,10 @@ func (m *tuiModel) frame(width, height int) string {
 			right = extra + right
 		}
 	}
-	draw(color, fit(" INCY  "+mode+"  "+state, w-uniseg.StringWidth(right))+right)
-	rangeRows := height - 5
-	m.scroll = min(max(0, m.scroll), max(0, count-rangeRows))
-	if m.idx < m.scroll {
-		m.scroll = m.idx
-	}
-	if m.idx >= m.scroll+rangeRows {
-		m.scroll = m.idx - rangeRows + 1
-	}
+	return color, fit(" INCY  "+mode+"  "+state, w-uniseg.StringWidth(right)) + right
+}
 
-	if m.pickRouting {
-		draw(muted, " ПРОФИЛЬ МАРШРУТИЗАЦИИ INCY")
-		n := len(m.routingList)
-		m.routingScroll = min(max(0, m.routingScroll), max(0, n-rangeRows))
-		if m.routingPick < m.routingScroll {
-			m.routingScroll = m.routingPick
-		}
-		if m.routingPick >= m.routingScroll+rangeRows {
-			m.routingScroll = m.routingPick - rangeRows + 1
-		}
-		for j := 0; j < rangeRows; j++ {
-			k := m.routingScroll + j
-			if k >= n {
-				draw(muted, "")
-				continue
-			}
-			e := m.routingList[k]
-			mark, style := " ", ""
-			if k == m.routingPick {
-				mark, style = "›", selected
-			}
-			line := " " + mark + " " + fit(e.Name, max(1, w-6))
-			if m.routingActive(e.ID) {
-				line += "  ✓"
-			}
-			draw(style, line)
-		}
-	} else {
-		protoW, addrW := 0, 0
-		if w >= 48 {
-			protoW = 12
-		}
-		if w >= 78 {
-			addrW = min(40, w-57)
-		}
-		indexW := max(2, len(fmt.Sprint(count)))
-		nameW := max(1, w-indexW-13-protoW-addrW)
-		row := func(mark, star, index, name, proto, addr, lat string) string {
-			return mark + star + fmt.Sprintf("%*s  ", indexW, index) + fit(name, nameW) + fit(proto, protoW) + fit(addr, addrW) + fmt.Sprintf("%8s ", lat)
-		}
-		draw(muted, row(" ", " ", "#", "СЕРВЕР", "ПРОТОКОЛ", "АДРЕС", "ПИНГ"))
-		for j := 0; j < rangeRows; j++ {
-			rowIdx := m.scroll + j
-			if rowIdx >= count {
-				msg := ""
-				if count == 0 && j == 0 {
-					switch {
-					case len(m.servers) == 0:
-						msg = " В базе INCY нет серверов"
-					case m.query != "":
-						msg = " Ничего не найдено · Esc в поиске сбрасывает фильтр"
-					case m.onlyFav:
-						msg = " Нет избранных · f добавляет выделенный сервер"
-					}
-				}
-				draw(muted, msg)
-				continue
-			}
-			fi, _ := m.rowServer(rowIdx)
-			srv := m.servers[fi]
-			mark, star, style := " ", " ", ""
-			if m.fav[srv.ID] {
-				star = "★"
-			}
-			if m.connected != nil && srv.ID == m.connected.ServerID {
-				mark = "●"
-				style = green
-			}
-			if rowIdx == m.idx {
-				style = selected
-				if mark == " " {
-					mark = "›"
-				}
-			}
-			ms := m.effectiveLatency(fi)
-			lat := "—"
-			if m.probing == fi+1 {
-				lat = "…"
-			} else if ms > 0 && ms < 10000 {
-				lat = fmt.Sprintf("%d ms", ms)
-			}
-			draw(style, row(mark, star, fmt.Sprint(rowIdx+1), srv.Name, srv.Protocol, fmt.Sprintf("%s:%d", srv.Address, srv.Port), lat))
-		}
-	}
+func (m *tuiModel) statusLine(w int) (string, string) {
 	msg, style := "Выбери сервер и нажми Enter", muted
 	switch {
 	case m.pickRouting:
@@ -267,7 +135,10 @@ func (m *tuiModel) frame(width, height int) string {
 	case m.tun:
 		msg = "TUN · i — установить службу для подключения без повторного UAC"
 	}
-	draw(style, " "+msg)
+	return style, " " + msg
+}
+
+func (m *tuiModel) profileLine(w int) (string, string) {
 	routeLine := ""
 	if m.routing != "" {
 		routeLine = " Профиль INCY · " + m.routing
@@ -285,13 +156,9 @@ func (m *tuiModel) frame(width, height int) string {
 		if quotaWarn {
 			lineStyle = warning
 		}
-		draw(lineStyle, routeLine)
-	} else {
-		draw(muted, strings.Repeat("─", w))
+		return lineStyle, routeLine
 	}
-	draw(accent, m.helpLine(w))
-	// An absolute position per row and no trailing LF prevent scrolling.
-	return b.String() + "\x1b[J"
+	return muted, strings.Repeat("─", w)
 }
 
 // helpLine builds the key hints, shortening them until they fit the width.
