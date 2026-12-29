@@ -9,7 +9,58 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"incy-cli/internal/paths"
 )
+
+func TestGatewayDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"INCY_DATA_DIR", "INCY_PREFS_DIR", "INCY_CORE_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(k, "")
+	}
+	if defaultGateway() != "" {
+		t.Fatal("matched an empty home")
+	}
+	config := filepath.Join(home, ".config", "incy-gateway", "server.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("never read this"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if defaultGateway() != filepath.Join(home, ".local", "state", "incy-gateway", "socket", "proxy.sock") {
+		t.Fatal("missing gateway without Desktop")
+	}
+	for _, key := range []string{"INCY_DATA_DIR", "INCY_PREFS_DIR", "INCY_CORE_DIR"} {
+		t.Setenv(key, home)
+		if defaultGateway() != "" {
+			t.Fatal("ignored override", key)
+		}
+		t.Setenv(key, "")
+	}
+	db := paths.Detect().DBPath()
+	if err := os.MkdirAll(filepath.Dir(db), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if defaultGateway() != "" {
+		t.Fatal("Desktop database must take precedence")
+	}
+}
+
+func TestGatewayFrame(t *testing.T) {
+	h := gatewayHealth{socket: true}
+	f := h.frame(80, 24)
+	if !strings.Contains(f, "SOCKS5: OK") || !strings.Contains(f, gatewayLoopback+": недоступен") {
+		t.Fatal("independent status labels")
+	}
+	if !strings.Contains(h.frame(21, 3), "q выход") {
+		t.Fatal("missing quit hint")
+	}
+}
 
 func TestGatewayConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.json")

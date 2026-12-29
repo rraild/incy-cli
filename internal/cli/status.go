@@ -16,6 +16,7 @@ func cmdStatus(args []string) (int, error) {
 	}
 	proxy := ""
 	st := bridge.ReadStatus()
+	socket := defaultGateway()
 	switch {
 	case st != nil:
 		backend := "daemon"
@@ -33,6 +34,12 @@ func cmdStatus(args []string) (int, error) {
 		}
 		fmt.Printf("  socks5:   127.0.0.1:%d\n  http:     127.0.0.1:%d\n", st.SocksPort, st.HTTPPort)
 		fmt.Printf("  core:     %s\n  pid:      %d (since %s)\n", st.CoreVersion, st.PID, st.StartedAt)
+	case socket != "":
+		var err error
+		proxy, err = gatewayStatus(socket, *showIP)
+		if err != nil {
+			return 1, err
+		}
 	case mobileDefault():
 		if *showIP {
 			return cmdMobile([]string{"status", "--ip"})

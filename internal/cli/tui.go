@@ -62,6 +62,9 @@ func cmdTUI(args []string) (int, error) {
 	if !*proxy && mobileDefault() && bridge.ReadStatus() == nil {
 		return cmdMobile([]string{"tui"})
 	}
+	if socket := defaultGateway(); !*proxy && socket != "" && bridge.ReadStatus() == nil {
+		return gatewayTUI(socket)
+	}
 	m, err := newTUI()
 	if err != nil {
 		return 1, err

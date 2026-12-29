@@ -18,6 +18,9 @@ func cmdLS(args []string) (int, error) {
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	fs.Parse(args)
 
+	if socket := defaultGateway(); socket != "" {
+		return gatewayList(socket, *asJSON)
+	}
 	db, err := openDB()
 	if err != nil {
 		return 1, err

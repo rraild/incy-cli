@@ -137,6 +137,8 @@ Usage:
 
 Match a server by id prefix, name or substring.
 Linux/macOS: configure applications to use the loopback ports shown by status.
+  Linux with the standard gateway and no Desktop database: tui, ls, status
+  and doctor show the shared proxy. Enter or r checks local SOCKS5 listeners.
   macOS with only the iPhone/iPad app: tui and status use the system VPN.
   Enter on a saved server connects through INCY in the background.
   Use mobile off to disconnect. Plain off only stops the CLI.

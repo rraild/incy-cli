@@ -19,6 +19,12 @@ func cmdDoctor(args []string) (int, error) {
 	fs.Parse(args)
 
 	p := paths.Detect()
+	if socket := defaultGateway(); socket != "" && bridge.ReadStatus() == nil {
+		section("Linux · shared proxy")
+		_, err := gatewayStatus(socket, false)
+		kv("Desktop", "optional for the shared gateway")
+		return 0, err
+	}
 	if mobileInstalled() {
 		section("macOS · INCY for iPhone/iPad")
 		kv("control", "incy-cli mobile tui | status | on | off | open")
