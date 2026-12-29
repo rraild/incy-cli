@@ -9,6 +9,7 @@ import (
 type mobileView struct {
 	vpn              mobileVPN
 	servers          []mobileShortcut
+	catalog          []mobileServer
 	row, scroll      int
 	confirm          bool
 	message, problem string
@@ -34,7 +35,13 @@ func (m *mobileView) reload(run mobileRunner) {
 	if err != nil {
 		m.message = "Команды недоступны · o открыть INCY"
 	}
+	m.catalog, err = mobileServers()
+	if err != nil {
+		m.message = "Список недоступен · o открыть INCY · r обновить"
+	}
 }
+
+func (m *mobileView) appRow() bool { return m.row == 1 || m.row >= 2+len(m.servers) }
 
 func (m *mobileView) frame(width, height int) string {
 	var b strings.Builder
@@ -58,14 +65,14 @@ func (m *mobileView) frame(width, height int) string {
 	if state == "" {
 		state, color = "Нет профиля", warning
 	}
-	draw(color, " INCY mobile · "+state)
+	draw(color, fmt.Sprintf(" INCY mobile · %s · Серверов: %d · * выбран", state, len(m.catalog)))
 	traffic := " Системный VPN macOS"
 	if m.vpn.stats {
 		traffic = " ↓ " + formatBytes(m.vpn.in) + "   ↑ " + formatBytes(m.vpn.out)
 	}
 	draw(muted, traffic)
 	rows := height - 4
-	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+2, rows)
+	m.scroll = scrollOffset(m.scroll, m.row, len(m.servers)+len(m.catalog)+2, rows)
 	for i := m.scroll; i < m.scroll+rows; i++ {
 		text, style := "", ""
 		switch {
@@ -74,7 +81,13 @@ func (m *mobileView) frame(width, height int) string {
 		case i == 1:
 			text = "Выбрать сервер в приложении INCY"
 		case i <= len(m.servers)+1:
-			text = m.servers[i-2].label()
+			text = "Команда: " + m.servers[i-2].label()
+		case i < len(m.servers)+2+len(m.catalog):
+			idx := i - len(m.servers) - 2
+			text = m.catalog[idx].line(idx, w-2)
+			if m.catalog[idx].Selected {
+				style = accent
+			}
 		}
 		if i == m.row {
 			style = selected
@@ -82,15 +95,15 @@ func (m *mobileView) frame(width, height int) string {
 		draw(style, "  "+text)
 	}
 	action := "подключить VPN"
-	if m.row == 1 {
-		action = "открыть INCY"
+	if m.appRow() {
+		action = "открыть INCY для ручного выбора"
 	} else if m.row > 1 {
 		action = "запустить команду"
 	} else if m.vpn.state == "Connected" {
 		action = "отключить VPN"
 	}
 	switch {
-	case m.problem != "" && m.row != 1:
+	case m.problem != "" && !m.appRow():
 		draw(warning, " "+m.problem)
 	case m.confirm:
 		draw(warning, " Enter: "+action+"?  Esc отмена")
@@ -146,11 +159,11 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 	case keyUp:
 		m.row = max(0, m.row-1)
 	case keyDown:
-		m.row = min(len(m.servers)+1, m.row+1)
+		m.row = min(len(m.servers)+len(m.catalog)+1, m.row+1)
 	case keyRefresh:
 		m.reload(run)
 	case keyEnter:
-		if m.row == 1 {
+		if m.appRow() {
 			m.openApp(run)
 			return false
 		}

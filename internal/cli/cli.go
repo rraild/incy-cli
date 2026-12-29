@@ -105,7 +105,8 @@ Usage:
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
   incy-cli mobile [status [--ip]|tui|open|on|off]
                               macOS: manage the iPhone/iPad app's system VPN
-  incy-cli mobile ls          list named INCY server shortcuts
+  incy-cli mobile ls [--json] list saved servers, selection and cached latency
+  incy-cli mobile shortcuts   list named INCY server shortcuts
   incy-cli mobile pick        open INCY for manual server selection on the Mac
   incy-cli mobile pick --shortcut  try the experimental Apple shortcut
   incy-cli mobile on <name>   run the matching shortcut by exact name

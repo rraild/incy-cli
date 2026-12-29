@@ -16,7 +16,7 @@ import (
 const (
 	scutil       = "/usr/sbin/scutil"
 	shortcuts    = "/usr/bin/shortcuts"
-	mobileUsage  = "usage: incy-cli mobile [tui|status [--ip]|open|pick [--shortcut]|on [name]|off|ls]"
+	mobileUsage  = "usage: incy-cli mobile [tui|status [--ip]|open|pick [--shortcut]|on [name]|off|ls [--json]|shortcuts]"
 	pickerName   = "INCY Выбрать сервер"
 	serverPrefix = "INCY: "
 	uuidPattern  = `[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}`
@@ -263,7 +263,9 @@ func cmdMobile(args []string) (int, error) {
 			}
 			fmt.Println("  public IP (system route):", ip)
 		}
-	case args[0] == "ls" && len(args) == 1:
+	case args[0] == "ls" && (len(args) == 1 || len(args) == 2 && args[1] == "--json"):
+		return printMobileServers(len(args) == 2)
+	case args[0] == "shortcuts" && len(args) == 1:
 		servers, err := run.listShortcuts(false)
 		if err != nil {
 			return 1, err

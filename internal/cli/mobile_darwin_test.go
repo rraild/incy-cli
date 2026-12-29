@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -119,6 +122,7 @@ func TestMobileShortcut(t *testing.T) {
 }
 
 func TestMobilePicker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	const row = pickerName + " (" + testShortcutID + ")\n"
 	list := "INCY: Выбрать сервер (" + testVPNID + ")\n" + pickerName + " 2 (" + testVPNID + ")\n"
 	started, opened := 0, 0
@@ -175,6 +179,7 @@ func TestMobilePicker(t *testing.T) {
 }
 
 func TestMobileTUI(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	run := mobileRunner(func(path string, args ...string) (string, error) {
 		if path == scutil && strings.Join(args, " ") == "--nc list" {
 			return testVPNLine, nil
@@ -198,5 +203,57 @@ func TestMobileTUI(t *testing.T) {
 	}
 	if !m.handle(run, tuiEvent{key: keyText, r: 'й'}) {
 		t.Fatal("quit ignored")
+	}
+}
+
+func TestMobileCatalog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "Library", "Group Containers", "group.llc.itdev.incy", "ProtectedStorage")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("saved_configs.json", `[{"id":"private-id","name":"🇸🇪 Тест","proxyProtocol":"VLESS","latency":27,"uuid":"private-key","subscriptionId":"private-sub"},{"name":"vless://private-url","proxyProtocol":"private-proto","latency":10000},{"name":"x\u001by"}]`)
+	rows, err := mobileServers()
+	if err != nil || len(rows) != 3 || rows[0].Selected || rows[1].Latency != 0 || rows[2].Name != "x y" {
+		t.Fatal("invalid rows", err)
+	}
+	write("selected_config_id.json", `"private-id"`)
+	rows, err = mobileServers()
+	if err != nil || !rows[0].Selected || !strings.Contains(rows[0].line(0, 72), "27 ms") || !strings.Contains(rows[0].line(0, 22), "Тест") {
+		t.Fatal("selection or label", err)
+	}
+	data, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(data), "private") {
+		t.Fatal("unexpected field exposed")
+	}
+	opened := 0
+	run := mobileRunner(func(path string, args ...string) (string, error) {
+		if path != "/usr/bin/open" || strings.Join(args, " ") != "-b llc.itdev.incy" {
+			t.Fatal("unexpected command")
+		}
+		opened++
+		return "", nil
+	})
+	m := mobileView{catalog: rows, vpn: mobileVPN{id: testVPNID, state: "Connected"}}
+	for range 6 {
+		m.handle(run, tuiEvent{key: keyDown})
+	}
+	if m.row != 4 || !strings.Contains(m.frame(32, 6), "x y") {
+		t.Fatal("scroll")
+	}
+	m.handle(run, tuiEvent{key: keyEnter})
+	if opened != 1 || m.confirm {
+		t.Fatal("server row must only open INCY")
+	}
+	write("saved_configs.json", `[{"name":"private"`)
+	if _, err := mobileServers(); err != errMobileList {
+		t.Fatal("malformed list")
 	}
 }

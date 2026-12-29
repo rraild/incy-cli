@@ -11,6 +11,9 @@ import (
 
 // cmdLS lists the servers stored in the INCY database.
 func cmdLS(args []string) (int, error) {
+	if mobileDefault() {
+		return cmdMobile(append([]string{"ls"}, args...))
+	}
 	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	fs.Parse(args)
