@@ -53,6 +53,8 @@ func Run(args []string) (int, error) {
 		return 0, nil
 	case "__daemon":
 		return runDaemon(rest)
+	case "gateway", "relay":
+		return cmdGateway(cmd, rest)
 	case "__probe":
 		return cmdProbe(rest)
 	case "--proxy":
@@ -99,6 +101,14 @@ Usage:
   incy-cli use <server>       change the app's selected server
   incy-cli on [server]        Windows: TUN; Linux/macOS: local SOCKS5 + HTTP
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
+  incy-cli gateway --config FILE --socket PATH
+                              Linux: foreground Hysteria2 gateway on a private Unix socket
+  incy-cli gateway --check --socket PATH
+                              Linux: check the gateway's SOCKS5 handshake
+  incy-cli relay --socket PATH [--port 18081] [--container]
+                              Linux: forward TCP to the gateway (default: loopback only)
+  incy-cli relay --check [--port 18081]
+                              Linux: check SOCKS5 through a local relay
   incy-cli off                disconnect the CLI daemon only
   incy-cli route [domain]    show the INCY routing profile or test a domain offline
   incy-cli status [--ip]      show adapter, ports and optional public IP

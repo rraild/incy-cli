@@ -1,0 +1,144 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGatewayConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.json")
+	const valid = `{"server":"vpn.example.test","port":443,"password":"private-test-value"}`
+	const sock = "/run/test/proxy.sock"
+	if err := os.WriteFile(path, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := gatewayConfig(path, sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Inbounds []struct {
+			Protocol, Listen string
+			Port             int
+		}
+		Outbounds []struct {
+			Protocol       string
+			StreamSettings struct {
+				Security    string
+				TLSSettings struct {
+					ServerName    string
+					AllowInsecure bool
+				}
+				HysteriaSettings struct {
+					Version int
+					Auth    string
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(cfg), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Inbounds) != 1 || len(parsed.Outbounds) != 1 {
+		t.Fatal("unexpected listeners or fallback")
+	}
+	in, out := parsed.Inbounds[0], parsed.Outbounds[0]
+	if in.Protocol != "mixed" || in.Listen != sock || in.Port != 0 || out.Protocol != "hysteria" {
+		t.Fatal("unexpected gateway transport")
+	}
+	s := out.StreamSettings
+	if s.Security != "tls" || s.TLSSettings.AllowInsecure || s.TLSSettings.ServerName != "vpn.example.test" || s.HysteriaSettings.Version != 2 || s.HysteriaSettings.Auth != "private-test-value" {
+		t.Fatal("missing Hysteria2 authentication or certificate validation")
+	}
+	for _, bad := range []string{valid + valid, strings.Replace(valid, "443", "0", 1), strings.Replace(valid, "private-test-value", "", 1), strings.Replace(valid, "password", "private-test-value", 1), strings.Repeat(" ", 65537) + valid} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gatewayConfig(path, sock); err == nil || strings.Contains(err.Error(), "private-test-value") {
+			t.Fatal("invalid config accepted or echoed")
+		}
+	}
+	if err := os.WriteFile(path, []byte(valid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gatewayConfig(path, sock); err == nil {
+		t.Fatal("accepted world-readable credentials")
+	}
+}
+
+func TestGatewaySocketLifecycle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ln.SetUnlinkOnClose(false)
+	if removeStaleSocket(path) == nil {
+		t.Fatal("removed active socket")
+	}
+	ln.Close()
+	if err := removeStaleSocket(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("stale socket remains")
+	}
+}
+
+func TestRelayHalfClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxy.sock")
+	up, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	client, err := net.DialTCP("tcp4", nil, ln.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	deadline := time.Now().Add(4 * time.Second)
+	client.SetDeadline(deadline)
+	ln.SetDeadline(deadline)
+	up.SetDeadline(deadline)
+	conn, err := ln.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go forwardGateway(conn, path)
+	server, err := up.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	server.SetDeadline(deadline)
+	if _, err := client.Write([]byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	client.CloseWrite()
+	if b, err := io.ReadAll(server); err != nil || string(b) != "request" {
+		t.Fatalf("request: %q %v", b, err)
+	}
+	if _, err := server.Write([]byte("response")); err != nil {
+		t.Fatal(err)
+	}
+	server.CloseWrite()
+	if b, err := io.ReadAll(client); err != nil || string(b) != "response" {
+		t.Fatalf("response: %q %v", b, err)
+	}
+}

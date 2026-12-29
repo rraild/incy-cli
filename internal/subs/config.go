@@ -72,6 +72,16 @@ func BuildFullConfig(s Server) (string, error) {
 	return string(b), nil
 }
 
+// GatewayOutbound builds only the authenticated outbound. The headless
+// gateway must never inherit Desktop's direct routes or geodata requirements.
+func GatewayOutbound(address string, port int, password, sni string) (map[string]any, error) {
+	s, err := normalizeServer(Server{Protocol: "HYSTERIA2", Address: address, Port: port, Password: password, SNI: sni})
+	if err != nil || password == "" {
+		return nil, fmt.Errorf("invalid Hysteria2 server, port or password")
+	}
+	return buildOutbound(s)
+}
+
 func buildOutbound(s Server) (map[string]any, error) {
 	switch s.Protocol {
 	case "VLESS":

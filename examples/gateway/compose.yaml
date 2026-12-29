@@ -1,0 +1,26 @@
+services:
+  vpn:
+    image: python:3.13-slim
+    command: ["/usr/local/bin/incy-cli", "relay", "--socket", "/run/incy/proxy.sock", "--container"]
+    user: "${INCY_UID:-1000}:${INCY_GID:-1000}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: ${HOME}/.local/bin/incy-cli
+        target: /usr/local/bin/incy-cli
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOME}/.local/state/incy-gateway/socket
+        target: /run/incy
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/incy-cli", "relay", "--check"]
+      start_period: 3s
+      interval: 10s
+      timeout: 4s
+      retries: 3

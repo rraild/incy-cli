@@ -1,0 +1,14 @@
+[Unit]
+Description=INCY CLI loopback proxy
+Wants=incy-gateway.service
+After=incy-gateway.service
+
+[Service]
+Type=exec
+NoNewPrivileges=yes
+ExecStart=%h/.local/bin/incy-cli relay --socket %h/.local/state/incy-gateway/socket/proxy.sock
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=INCY CLI shared Hysteria2 proxy
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+Environment=INCY_CORE_DIR=%h/.local/lib/incy-cli
+ExecStart=%h/.local/bin/incy-cli gateway --config %h/.config/incy-gateway/server.json --socket %h/.local/state/incy-gateway/socket/proxy.sock
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
