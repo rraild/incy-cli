@@ -72,7 +72,7 @@ func (m *mobileView) frame(width, height int) string {
 		case i == 0:
 			text = "Сервер из приложения"
 		case i <= len(m.servers):
-			text = m.servers[i-1].name
+			text = m.servers[i-1].label()
 		case i == 1:
 			text, style = "Для выбора сервера нажми o", muted
 		}

@@ -105,7 +105,8 @@ Usage:
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
   incy-cli mobile [status [--ip]|tui|open|on|off]
                               macOS: manage the iPhone/iPad app's system VPN
-  incy-cli mobile ls          list Apple shortcuts named "INCY: <name>"
+  incy-cli mobile ls          list INCY server shortcuts and the picker
+  incy-cli mobile pick        run the "INCY Выбрать сервер" Apple shortcut
   incy-cli mobile on <name>   run the matching shortcut by exact name
   incy-cli gateway --config FILE --socket PATH
                               Linux: foreground Hysteria2 gateway on a private Unix socket

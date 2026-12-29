@@ -14,10 +14,12 @@ import (
 )
 
 const (
-	scutil      = "/usr/sbin/scutil"
-	shortcuts   = "/usr/bin/shortcuts"
-	mobileUsage = "usage: incy-cli mobile [tui|status [--ip]|open|on [name]|off|ls]"
-	uuidPattern = `[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}`
+	scutil       = "/usr/sbin/scutil"
+	shortcuts    = "/usr/bin/shortcuts"
+	mobileUsage  = "usage: incy-cli mobile [tui|status [--ip]|open|pick|on [name]|off|ls]"
+	pickerName   = "INCY Выбрать сервер"
+	serverPrefix = "INCY: "
+	uuidPattern  = `[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}`
 )
 
 var (
@@ -25,7 +27,7 @@ var (
 	incyService   = regexp.MustCompile(`^\s*\*\s+\(([A-Za-z ]+)\)\s+(` + uuidPattern + `)\s+VPN\s+\(llc\.itdev\.incy\)\s+".*"\s+\[VPN:llc\.itdev\.incy\]\s*$`)
 	activeService = regexp.MustCompile(`^\s*\*?\s*\((Connected|Connecting|Disconnecting|Reasserting)\)`)
 	trafficField  = regexp.MustCompile(`(?m)^\s*Bytes(In|Out)\s*:\s*([0-9]+)\s*$`)
-	shortcutLine  = regexp.MustCompile(`^INCY: (.+) \((` + uuidPattern + `)\)$`)
+	shortcutLine  = regexp.MustCompile(`^(.+) \((` + uuidPattern + `)\)$`)
 )
 
 type mobileVPN struct {
@@ -60,7 +62,7 @@ type mobileRunner func(string, ...string) (string, error)
 func runMobileTool(path string, args ...string) (string, error) {
 	limit := 4 * time.Second
 	if path == shortcuts && args[0] == "run" {
-		limit = 30 * time.Second
+		limit = 2 * time.Minute // An interactive shortcut can wait for server selection.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
@@ -98,7 +100,16 @@ func (run mobileRunner) status() (mobileVPN, error) {
 	return v, nil
 }
 
+// Keep the full Shortcuts name for identity. A fixed server named like the
+// interactive picker must never be used in its place.
 type mobileShortcut struct{ name, id string }
+
+func (s mobileShortcut) label() string {
+	if s.name == pickerName {
+		return "Выбрать сервер… (mobile pick)"
+	}
+	return strings.TrimPrefix(s.name, serverPrefix)
+}
 
 func (run mobileRunner) servers() ([]mobileShortcut, error) {
 	text, err := run(shortcuts, "list", "--show-identifiers")
@@ -108,9 +119,16 @@ func (run mobileRunner) servers() ([]mobileShortcut, error) {
 	var result []mobileShortcut
 	for line := range strings.SplitSeq(text, "\n") {
 		m := shortcutLine.FindStringSubmatch(line)
-		if m != nil && m[1] == plainText(m[1]) && strings.TrimSpace(m[1]) == m[1] && !strings.Contains(m[1], "://") && !strings.HasPrefix(m[1], "-") {
-			result = append(result, mobileShortcut{m[1], m[2]})
+		if m == nil {
+			continue
 		}
+		if m[1] != pickerName {
+			name, ok := strings.CutPrefix(m[1], serverPrefix)
+			if !ok || name == "" || name != plainText(name) || strings.TrimSpace(name) != name || strings.Contains(name, "://") || strings.HasPrefix(name, "-") {
+				continue
+			}
+		}
+		result = append(result, mobileShortcut{m[1], m[2]})
 	}
 	return result, nil
 }
@@ -130,6 +148,9 @@ func (run mobileRunner) serverID(name string) (string, error) {
 		}
 	}
 	if id == "" {
+		if name == pickerName {
+			return "", errors.New("add '" + pickerName + "' in Shortcuts first (INCY → Connect to Server → Ask Each Time)")
+		}
 		return "", errors.New("create a shortcut named 'INCY: <name>' with INCY's Connect to Server action")
 	}
 	return id, nil
@@ -231,14 +252,20 @@ func cmdMobile(args []string) (int, error) {
 			fmt.Println("No server shortcuts. Create 'INCY: <name>' in Shortcuts or use mobile open.")
 		}
 		for _, s := range servers {
-			fmt.Println(s.name)
+			fmt.Println(s.label())
 		}
-	case args[0] == "on" || args[0] == "off" && len(args) == 1:
-		name := strings.TrimSpace(strings.Join(args[1:], " "))
-		if len(args) > 1 && (name == "" || strings.HasPrefix(name, "-")) {
-			return 2, errors.New(mobileUsage)
+	case args[0] == "on" || (args[0] == "off" || args[0] == "pick") && len(args) == 1:
+		var selection mobileShortcut
+		if args[0] == "pick" {
+			selection.name = pickerName
+		} else if len(args) > 1 {
+			name := strings.TrimSpace(strings.Join(args[1:], " "))
+			if name == "" || strings.HasPrefix(name, "-") {
+				return 2, errors.New(mobileUsage)
+			}
+			selection.name = serverPrefix + name
 		}
-		msg, err := run.change(args[0] == "on", mobileShortcut{name: name}, "")
+		msg, err := run.change(args[0] != "off", selection, "")
 		if err != nil {
 			return 1, err
 		}
