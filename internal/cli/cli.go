@@ -54,6 +54,9 @@ func Run(args []string) (int, error) {
 	case "__daemon":
 		return runDaemon(rest)
 	case "gateway", "relay":
+		if cmd == "gateway" && len(rest) == 2 && rest[0] == "sync" {
+			return syncGateway(rest[1])
+		}
 		return cmdGateway(cmd, rest)
 	case "mobile":
 		return cmdMobile(rest)
@@ -111,7 +114,9 @@ Usage:
   incy-cli mobile pick --shortcut  try the experimental Apple shortcut
   incy-cli mobile on <name>   run the matching shortcut by exact name
   incy-cli gateway --config FILE --socket PATH
-                              Linux: foreground Hysteria2 gateway on a private Unix socket
+                              Linux: foreground gateway on a private Unix socket
+  incy-cli gateway sync HOST  send Desktop proxy profiles to a trusted Linux SSH host
+  incy-cli gateway import     Linux: read private catalog from stdin (used by sync)
   incy-cli gateway --check --socket PATH
                               Linux: check the gateway's SOCKS5 handshake
   incy-cli relay --socket PATH [--port 18081] [--container]
@@ -138,7 +143,8 @@ Usage:
 Match a server by id prefix, name or substring.
 Linux/macOS: configure applications to use the loopback ports shown by status.
   Linux with the standard gateway and no Desktop database: tui, ls, status
-  and doctor show the shared proxy. Enter or r checks local SOCKS5 listeners.
+  and doctor show the shared proxy. After sync, arrows and Enter or on <number>
+  switch the shared gateway; r reloads the list, q leaves it running.
   macOS with only the iPhone/iPad app: tui and status use the system VPN.
   Enter on a saved server connects through INCY in the background.
   Use mobile off to disconnect. Plain off only stops the CLI.

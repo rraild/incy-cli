@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -12,6 +13,67 @@ import (
 
 	"incy-cli/internal/paths"
 )
+
+func TestGatewayPicker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(gatewayDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(gatewayDir(), "server.json")
+	old := []byte(`{"server":"a.example.test","port":443,"password":"fake-auth"}`)
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	list := sampleCatalog(t)
+	data, _ := json.Marshal(list)
+	if err := importGateway(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"null", `[{}]`, string(data) + `{}`, strings.Replace(string(data), `"hysteria"`, `"freedom"`, 1)} {
+		if importGateway(strings.NewReader(bad)) == nil {
+			t.Fatal("accepted broken import")
+		}
+	}
+	m, err := readGatewayMenu()
+	if err != nil || len(m.list) != 4 || m.current != 1 || m.cursor != 1 {
+		t.Fatal("did not preserve legacy selection", err)
+	}
+	if i, err := m.find("ГРУППА"); err != nil || i != 0 {
+		t.Fatal("exact name match")
+	}
+	if _, err := m.find("руп"); err == nil {
+		t.Fatal("ambiguous substring")
+	}
+	if i, err := m.find("3"); err != nil || i != 2 {
+		t.Fatal("number lookup")
+	}
+	m.cursor = 3
+	frame := m.frame(gatewayHealth{}, 50, 7)
+	if m.scroll != 2 || !strings.Contains(frame, "Группа · #2") || strings.Contains(frame, "fake-auth") {
+		t.Fatal("scroll or display")
+	}
+	next, _ := json.Marshal(list[0])
+	calls := 0
+	err = applyGateway(path, old, next, func(verify bool) bool { calls++; return !verify })
+	restored, _ := os.ReadFile(path)
+	if err == nil || calls != 2 || !bytes.Equal(restored, old) {
+		t.Fatal("failed rollback")
+	}
+	if err := applyGateway(path, old, next, func(verify bool) bool { return verify }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := gatewayConfig(path, "/tmp/test.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cfg, "freedom") || !strings.Contains(cfg, `"leastPing"`) || !strings.Contains(cfg, `"burstObservatory"`) || !strings.Contains(cfg, `"vpn-1"`) {
+		t.Fatal("bad group routing")
+	}
+	info, err := os.Stat(filepath.Join(gatewayDir(), "servers.json"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("public catalog")
+	}
+}
 
 func TestGatewayDefault(t *testing.T) {
 	home := t.TempDir()
@@ -53,11 +115,12 @@ func TestGatewayDefault(t *testing.T) {
 
 func TestGatewayFrame(t *testing.T) {
 	h := gatewayHealth{socket: true}
-	f := h.frame(80, 24)
+	m := gatewayMenu{}
+	f := m.frame(h, 80, 24)
 	if !strings.Contains(f, "SOCKS5: OK") || !strings.Contains(f, gatewayLoopback+": недоступен") {
 		t.Fatal("independent status labels")
 	}
-	if !strings.Contains(h.frame(21, 3), "q выход") {
+	if !strings.Contains(m.frame(h, 21, 3), "q выход") {
 		t.Fatal("missing quit hint")
 	}
 }

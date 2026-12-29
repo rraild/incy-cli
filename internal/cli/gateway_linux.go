@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +23,9 @@ import (
 )
 
 func cmdGateway(cmd string, args []string) (int, error) {
+	if cmd == "gateway" && len(args) == 1 && args[0] == "import" {
+		return gatewayExit(importGateway(os.Stdin))
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	path := fs.String("socket", "", "absolute path to the private gateway socket")
 	check := fs.Bool("check", false, "check SOCKS5 handshake and exit")
@@ -29,7 +33,7 @@ func cmdGateway(cmd string, args []string) (int, error) {
 	var port int
 	var container bool
 	if cmd == "gateway" {
-		fs.StringVar(&config, "config", "", "private JSON file with server, port, password and optional sni")
+		fs.StringVar(&config, "config", "", "private gateway profile or Hysteria2 server JSON")
 	} else {
 		fs.IntVar(&port, "port", 18081, "local TCP port")
 		fs.BoolVar(&container, "container", false, "listen on the private Docker network (no published ports)")
@@ -65,15 +69,29 @@ func gatewayExit(err error) (int, error) {
 	return 0, nil
 }
 
-func gatewayConfig(file, socket string) (string, error) {
-	f, err := os.Open(file)
+func privateGatewayData(file string, limit int64) ([]byte, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 65536 {
-		return "", errors.New("expected a private regular gateway file (chmod 600, max 64 KiB)")
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > limit || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("expected a private gateway file (chmod 600)")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(data)) > limit || !json.Valid(data) {
+		return nil, errCatalog
+	}
+	return data, nil
+}
+
+func parseGateway(data []byte) (gatewayProfile, error) {
+	var p gatewayProfile
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&p) == nil && p.valid() {
+		return p, nil
 	}
 	var s struct {
 		Server   string `json:"server"`
@@ -81,26 +99,54 @@ func gatewayConfig(file, socket string) (string, error) {
 		Password string `json:"password"`
 		SNI      string `json:"sni"`
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 65537))
-	if err != nil || len(data) > 65536 || !json.Valid(data) {
-		return "", errors.New("invalid gateway JSON")
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec = json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&s) != nil {
-		return "", errors.New("expected server, port, password and optional sni")
+	if len(data) > 65536 || dec.Decode(&s) != nil {
+		return gatewayProfile{}, errCatalog
 	}
 	out, err := subs.GatewayOutbound(s.Server, s.Port, s.Password, s.SNI)
 	if err != nil {
+		return gatewayProfile{}, err
+	}
+	delete(out, "tag")
+	// Canonical numeric types for comparing legacy and Desktop profiles.
+	raw, _ := json.Marshal(out)
+	var member map[string]any
+	if json.Unmarshal(raw, &member) != nil {
+		return gatewayProfile{}, errCatalog
+	}
+	return gatewayProfile{"INCY gateway", []map[string]any{member}}, nil
+}
+
+func gatewayConfig(file, socket string) (string, error) {
+	data, err := privateGatewayData(file, catalogLimit)
+	if err != nil {
 		return "", err
 	}
+	p, err := parseGateway(data)
+	if err != nil {
+		return "", err
+	}
+	outs := make([]map[string]any, len(p.Members))
+	for i, m := range p.Members {
+		outs[i] = maps.Clone(m)
+		outs[i]["tag"] = fmt.Sprintf("vpn-%d", i)
+	}
 	// This configuration deliberately has no direct outbound or TCP listener.
-	cfg, err := json.Marshal(map[string]any{
+	config := map[string]any{
 		"log": map[string]string{"loglevel": "none"},
 		"inbounds": []any{map[string]any{"protocol": "mixed", "listen": socket,
 			"settings": map[string]any{"auth": "noauth", "udp": false}}},
-		"outbounds": []any{out},
-	})
+		"outbounds": outs,
+	}
+	if len(outs) > 1 {
+		config["routing"] = map[string]any{
+			"balancers": []any{map[string]any{"tag": "auto", "selector": []string{"vpn-"}, "strategy": map[string]string{"type": "leastPing"}, "fallbackTag": "vpn-0"}},
+			"rules":     []any{map[string]string{"type": "field", "network": "tcp,udp", "balancerTag": "auto"}},
+		}
+		config["burstObservatory"] = map[string]any{"subjectSelector": []string{"vpn-"}, "pingConfig": map[string]any{"destination": gatewayTestURL, "httpMethod": "GET", "interval": "30s", "sampling": 1, "timeout": "5s"}}
+	}
+	cfg, err := json.Marshal(config)
 	return string(cfg), err
 }
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=INCY CLI shared Hysteria2 proxy
+Description=INCY CLI shared proxy
 StartLimitIntervalSec=0
 
 [Service]

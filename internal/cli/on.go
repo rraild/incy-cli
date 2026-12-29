@@ -21,6 +21,9 @@ func cmdOn(args []string) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return 2, nil
 	}
+	if socket := defaultGateway(); socket != "" && fs.NFlag() == 0 && bridge.ReadStatus() == nil {
+		return gatewayOn(socket, strings.Join(fs.Args(), " "))
+	}
 	opts.TUN = bridge.DefaultTUN && !*proxy
 	if opts.TUN && opts.CorePath != "" {
 		return 2, fmt.Errorf("--core requires --proxy")
