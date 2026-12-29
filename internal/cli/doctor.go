@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -54,6 +55,12 @@ func cmdDoctor(args []string) (int, error) {
 	lib, err := bridge.LocateCore("")
 	if err != nil {
 		kv("locate", fmt.Sprint("not found: ", err))
+		if runtime.GOOS == "darwin" {
+			home, _ := os.UserHomeDir()
+			if hasMobileINCY("/Applications", filepath.Join(home, "Applications")) {
+				kv("macOS", "iPhone/iPad app detected. Use INCY Desktop for Apple Silicon (DMG) for the CLI core and server database.")
+			}
+		}
 	} else {
 		kv("path", lib)
 		if core, err := bridge.Open(lib); err != nil {
@@ -84,6 +91,15 @@ func cmdDoctor(args []string) (int, error) {
 	section("deep links")
 	kv("scheme", "incy:// (open/connect/disconnect/toggle/import/add)")
 	return 0, nil
+}
+
+func hasMobileINCY(dirs ...string) bool {
+	for _, dir := range dirs {
+		if info, err := os.Stat(filepath.Join(dir, "INCY.app", "Wrapper", "incy.app", "Info.plist")); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 func section(name string) {
