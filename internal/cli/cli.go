@@ -55,6 +55,8 @@ func Run(args []string) (int, error) {
 		return runDaemon(rest)
 	case "gateway", "relay":
 		return cmdGateway(cmd, rest)
+	case "mobile":
+		return cmdMobile(rest)
 	case "__probe":
 		return cmdProbe(rest)
 	case "--proxy":
@@ -101,6 +103,10 @@ Usage:
   incy-cli use <server>       change the app's selected server
   incy-cli on [server]        Windows: TUN; Linux/macOS: local SOCKS5 + HTTP
   incy-cli on --proxy [name]  local SOCKS5 + HTTP only
+  incy-cli mobile [status [--ip]|tui|open|on|off]
+                              macOS: manage the iPhone/iPad app's system VPN
+  incy-cli mobile ls          list Apple shortcuts named "INCY: <name>"
+  incy-cli mobile on <name>   run the matching shortcut by exact name
   incy-cli gateway --config FILE --socket PATH
                               Linux: foreground Hysteria2 gateway on a private Unix socket
   incy-cli gateway --check --socket PATH
@@ -128,6 +134,8 @@ Usage:
 
 Match a server by id prefix, name or substring.
 Linux/macOS: configure applications to use the loopback ports shown by status.
+  macOS with only the iPhone/iPad app: tui and status use the system VPN.
+  Use mobile on/off explicitly to change it. Plain off only stops the CLI.
   For custom Desktop locations set INCY_DATA_DIR, INCY_PREFS_DIR, INCY_CORE_DIR
   to absolute directories containing incy.db, preferences.json and libincycore.
 TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,

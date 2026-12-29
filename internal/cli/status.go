@@ -33,6 +33,11 @@ func cmdStatus(args []string) (int, error) {
 		}
 		fmt.Printf("  socks5:   127.0.0.1:%d\n  http:     127.0.0.1:%d\n", st.SocksPort, st.HTTPPort)
 		fmt.Printf("  core:     %s\n  pid:      %d (since %s)\n", st.CoreVersion, st.PID, st.StartedAt)
+	case mobileDefault():
+		if *showIP {
+			return cmdMobile([]string{"status", "--ip"})
+		}
+		return cmdMobile([]string{"status"})
 	case bridge.AdapterUp("tun_incy"):
 		fmt.Println("tunnel:   INCY app (GUI)\n  adapter:  tun_incy\n  CLI:      off")
 	default:

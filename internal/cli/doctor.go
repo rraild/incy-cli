@@ -19,6 +19,19 @@ func cmdDoctor(args []string) (int, error) {
 	fs.Parse(args)
 
 	p := paths.Detect()
+	if mobileInstalled() {
+		section("macOS · INCY for iPhone/iPad")
+		kv("control", "incy-cli mobile tui | status | on | off | open")
+		if _, err := cmdMobile([]string{"status"}); err != nil {
+			kv("system VPN", err.Error())
+		}
+		if mobileDefault() {
+			kv("Desktop", "optional for local proxy and Desktop server database")
+			if bridge.ReadStatus() == nil {
+				return 0, nil
+			}
+		}
+	}
 	section("paths")
 	kv("data dir", p.DataDir)
 	kv("prefs dir", p.PrefsDir)
@@ -55,12 +68,6 @@ func cmdDoctor(args []string) (int, error) {
 	lib, err := bridge.LocateCore("")
 	if err != nil {
 		kv("locate", fmt.Sprint("not found: ", err))
-		if runtime.GOOS == "darwin" {
-			home, _ := os.UserHomeDir()
-			if hasMobileINCY("/Applications", filepath.Join(home, "Applications")) {
-				kv("macOS", "iPhone/iPad app detected. Use INCY Desktop for Apple Silicon (DMG) for the CLI core and server database.")
-			}
-		}
 	} else {
 		kv("path", lib)
 		if core, err := bridge.Open(lib); err != nil {
@@ -91,6 +98,22 @@ func cmdDoctor(args []string) (int, error) {
 	section("deep links")
 	kv("scheme", "incy:// (open/connect/disconnect/toggle/import/add)")
 	return 0, nil
+}
+
+func mobileInstalled() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	return hasMobileINCY("/Applications", filepath.Join(home, "Applications"))
+}
+
+func mobileDefault() bool {
+	if !mobileInstalled() || os.Getenv("INCY_DATA_DIR") != "" || os.Getenv("INCY_CORE_DIR") != "" || os.Getenv("INCY_PREFS_DIR") != "" {
+		return false
+	}
+	_, err := os.Stat(paths.Detect().DBPath())
+	return os.IsNotExist(err)
 }
 
 func hasMobileINCY(dirs ...string) bool {

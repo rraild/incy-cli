@@ -59,6 +59,9 @@ func cmdTUI(args []string) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return 2, nil
 	}
+	if !*proxy && mobileDefault() && bridge.ReadStatus() == nil {
+		return cmdMobile([]string{"tui"})
+	}
 	m, err := newTUI()
 	if err != nil {
 		return 1, err

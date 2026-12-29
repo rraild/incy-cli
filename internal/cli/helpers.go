@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+
 	"incy-cli/internal/incydb"
 	"incy-cli/internal/paths"
 	"incy-cli/internal/prefs"
@@ -8,6 +10,9 @@ import (
 
 // openDB opens the INCY database (temp-copy backed).
 func openDB() (*incydb.DB, error) {
+	if mobileDefault() {
+		return nil, fmt.Errorf("this command needs the Desktop server database; use 'incy-cli mobile' for the iPhone/iPad app")
+	}
 	p := paths.Detect()
 	db, err := incydb.Open(p.DBPath())
 	if err != nil {
