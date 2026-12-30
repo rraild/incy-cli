@@ -12,6 +12,7 @@ import (
 
 // tuiModel is the interactive server picker's state.
 type tuiModel struct {
+	language
 	servers  []incydb.Server
 	subs     []incydb.Subscription
 	view     []int   // indexes into servers: filtered and sorted
@@ -41,6 +42,7 @@ type tuiModel struct {
 	pickRouting                bool   // routing profile picker is open
 	routingList                []routingEntry
 	routingPick, routingScroll int
+	apps                       *appPicker
 
 	speedIn, speedOut         float64 // bytes per second through the TUN adapter
 	speedOK                   bool
@@ -65,6 +67,11 @@ func cmdTUI(args []string) (int, error) {
 	if socket := defaultGateway(); !*proxy && socket != "" && bridge.ReadStatus() == nil {
 		return gatewayTUI(socket)
 	}
+	session, err := beginSession()
+	if err != nil {
+		return 1, err
+	}
+	defer session.Close()
 	m, err := newTUI()
 	if err != nil {
 		return 1, err
@@ -80,7 +87,7 @@ func cmdTUI(args []string) (int, error) {
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
 
-	return m.run(keyEvents())
+	return m.run(sessionKeys(session, keyEvents()))
 }
 
 func (m *tuiModel) run(keys <-chan []tuiEvent) (int, error) {
@@ -138,6 +145,7 @@ func newTUI() (*tuiModel, error) {
 		dirs:    paths.Detect(),
 	}
 	m.fav = loadFavorites(m.favPath)
+	m.language = loadLanguage(m.favPath)
 	if err := m.loadServers(); err != nil {
 		return nil, err
 	}
@@ -183,5 +191,5 @@ func (m *tuiModel) reload() {
 		m.msg = "reload: " + err.Error()
 		return
 	}
-	m.msg = "Список обновлён"
+	m.msg = m.tr("Список обновлён", "List refreshed")
 }

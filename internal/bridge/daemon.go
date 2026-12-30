@@ -131,7 +131,16 @@ func serveDaemon(st *Status, core Core, stopCore func(), testURL, cfgJSON string
 		return err
 	}
 
-	defer os.Remove(statusFilePath())
+	defer func() {
+		// A concurrent status reader can briefly prevent deletion on Windows.
+		// Keep the daemon lock until cleanup finishes.
+		for range 10 {
+			if err := os.Remove(statusFilePath()); err == nil || os.IsNotExist(err) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
 	shutdown := sync.OnceFunc(func() {
 		stopCore()
 		_ = ln.Close()

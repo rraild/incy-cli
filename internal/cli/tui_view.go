@@ -147,13 +147,13 @@ func (m *tuiModel) toggleFavorite() {
 	}
 	if m.fav[s.ID] {
 		delete(m.fav, s.ID)
-		m.msg = "Убрано из избранного · " + displayServerName(s.Name)
+		m.msg = m.tr("Убрано из избранного · ", "Removed from favorites · ") + displayServerName(s.Name)
 	} else {
 		m.fav[s.ID] = true
-		m.msg = "В избранном · " + displayServerName(s.Name)
+		m.msg = m.tr("В избранном · ", "Added to favorites · ") + displayServerName(s.Name)
 	}
 	if err := saveFavorites(m.favPath, m.fav); err != nil {
-		m.msg = "Избранное: " + err.Error()
+		m.msg = m.tr("Избранное: ", "Favorites: ") + err.Error()
 	}
 	m.rebuildView()
 }

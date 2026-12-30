@@ -16,7 +16,7 @@ func Run(args []string) (int, error) {
 	if len(args) == 0 {
 		if isTTY() {
 			code, err := cmdTUI(nil)
-			if err != nil && bridge.DefaultTUN {
+			if err != nil && err != errQuitting && bridge.DefaultTUN {
 				// A window opened from Explorer closes when the process exits.
 				fmt.Fprintln(os.Stderr, "Не удалось открыть incy-cli:", err)
 				fmt.Fprintln(os.Stderr, "Проверь установку INCY Desktop и добавь подписку в приложении.")
@@ -74,8 +74,14 @@ func Run(args []string) (int, error) {
 		return cmdOn(rest)
 	case "off", "disconnect":
 		return cmdOff(rest)
+	case "quit":
+		return cmdQuit(rest)
 	case "route":
 		return cmdRoute(rest)
+	case "apps":
+		return cmdApps(rest)
+	case "lang":
+		return cmdLang(tuiStorePath(), rest)
 	case "status":
 		return cmdStatus(rest)
 	case "ping":
@@ -102,6 +108,7 @@ func usage(w *os.File) {
 
 Usage:
   incy-cli [tui] [--proxy]    interactive server picker (Windows defaults to TUN)
+  incy-cli lang [ru|en]       show or set the menu language (Russian or English)
   incy-cli ls                 list servers
   incy-cli use <server>       change the app's selected server
   incy-cli on [server]        Windows: TUN; Linux/macOS: local SOCKS5 + HTTP
@@ -123,8 +130,17 @@ Usage:
                               Linux: forward TCP to the gateway (default: loopback only)
   incy-cli relay --check [--port 18081]
                               Linux: check SOCKS5 through a local relay
-  incy-cli off                disconnect the CLI daemon only
+  incy-cli off                disconnect the CLI tunnel or proxy, keep TUI open
+  incy-cli quit               close all your CLI menus and stop the CLI tunnel and proxy
+                              Leaves Desktop, macOS mobile VPN and shared gateway running.
   incy-cli route [domain]    show the INCY routing profile or test a domain offline
+  incy-cli apps [list|on|off] list or toggle Desktop per-app VPN exclusions
+  incy-cli apps bypass        switch an existing Desktop list to bypass and enable it
+  incy-cli apps running       list accessible running executables
+  incy-cli apps installed     list detected installed executables
+  incy-cli apps add [--name|--path] <app>...   name, absolute path or folder ending in /
+  incy-cli apps remove <app>...                remove exact entries from apps
+                              Reconnect; for a Windows service refresh profiles first.
   incy-cli status [--ip]      show adapter, ports and optional public IP
   incy-cli ping [server]      measure latency
   incy-cli sub                list subscriptions with short IDs
@@ -156,6 +172,9 @@ TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
      r to reload, q or Esc to quit and leave the connection running.
      / search, f favorite, v only favorites, s sort by ping,
      t routing profile (also changes the selection in INCY Desktop).
+     l switch language (RU/EN), a Per App Proxy: ←/→ processes, installed, path;
+     e toggle, Space select, m name/path, + manual, Enter save.
+     Shortcuts also work on a Russian keyboard layout outside text fields.
      While connected: live TUN speed, uptime, and subscription traffic/expiry.
 Subscriptions: sub refresh --dry-run downloads and previews changes on a copy.
      --replace-groups permits removing Desktop balancers; --allow-partial

@@ -27,8 +27,7 @@ func (m *tuiModel) loadRouting() {
 	m.routingOn, m.routingErr, m.routingID = false, false, ""
 	if err != nil {
 		m.routing, m.routingErr = "ошибка профиля INCY", true
-	} else if rp != nil {
-		// Built-in profiles and disabled profiles leave rp nil.
+	} else if rp.HasProfile() {
 		m.routing, m.routingOn, m.routingID = rp.Name, true, rp.ID
 	}
 }
@@ -46,14 +45,14 @@ func (m *tuiModel) routingActive(id string) bool {
 
 func (m *tuiModel) openRoutingPicker() {
 	if m.connected != nil {
-		m.msg = "Отключи CLI, чтобы сменить профиль маршрутизации"
+		m.msg = m.tr("Отключи CLI, чтобы сменить профиль маршрутизации", "Disconnect to change the routing profile")
 		return
 	}
 	m.loadRouting()
 	if m.routingErr {
-		m.msg = "Профиль INCY: выбери другой или обнови профиль в Desktop"
+		m.msg = m.tr("Профиль INCY: выбери другой или обнови профиль в Desktop", "Choose another INCY profile or refresh it in Desktop")
 	}
-	entries := []routingEntry{{Name: "Правила сервера (профили выключены)"}}
+	entries := []routingEntry{{Name: m.tr("Правила сервера (профили выключены)", "Server rules (profiles disabled)")}}
 	for _, p := range bridge.ListRoutingProfiles(m.appPaths()) {
 		entries = append(entries, routingEntry{ID: p.ID, Name: p.Name})
 	}
@@ -83,14 +82,14 @@ func (m *tuiModel) applyRouting(e routingEntry) {
 	p := m.appPaths()
 	pr, err := prefs.Load(p.PrefsPath())
 	if err != nil {
-		m.msg = "Профиль: " + err.Error()
+		m.msg = m.tr("Профиль: ", "Profile: ") + err.Error()
 		return
 	}
 	if e.ID == "" {
 		err = pr.SetRaw("routingProfilesEnabled", []byte("false"))
 	} else {
 		if _, verr := bridge.LoadRoutingProfile(p, e.ID); verr != nil {
-			m.msg = "Профиль: " + verr.Error()
+			m.msg = m.tr("Профиль: ", "Profile: ") + verr.Error()
 			return
 		}
 		if err = pr.SetString("selectedProfileId", e.ID); err == nil {
@@ -98,19 +97,19 @@ func (m *tuiModel) applyRouting(e routingEntry) {
 		}
 	}
 	if err != nil {
-		m.msg = "Профиль: " + err.Error()
+		m.msg = m.tr("Профиль: ", "Profile: ") + err.Error()
 		return
 	}
 	m.loadRouting()
 	name := e.Name
 	if e.ID == "" {
-		name = "правила сервера"
+		name = m.tr("правила сервера", "server rules")
 	}
-	m.msg = "Профиль INCY: " + name
+	m.msg = m.tr("Профиль INCY: ", "INCY profile: ") + name
 	if m.gui {
-		m.msg += " · GUI может перезаписать выбор"
+		m.msg += m.tr(" · GUI может перезаписать выбор", " · Desktop may overwrite changes")
 	}
 	if m.serviceReady {
-		m.msg += " · i → Enter обновит службу"
+		m.msg += m.tr(" · i → Enter обновит службу", " · i → Enter to refresh the service")
 	}
 }

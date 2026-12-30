@@ -17,15 +17,18 @@ func cmdRoute(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if rp == nil {
+	if n := rp.ProcessCount(); n > 0 {
+		fmt.Printf("Per App Proxy · напрямую: %d правил процессов\n", n)
+	}
+	if !rp.HasProfile() {
 		fmt.Println("Используются правила из конфигурации сервера.")
 		if len(args) > 0 {
 			return 1, fmt.Errorf("select a downloaded routing profile in INCY first")
 		}
-		return 0, nil
+	} else {
+		fmt.Println("Профиль INCY ·", strings.TrimSpace(fit(rp.Name, 100)))
+		fmt.Printf("Порядок %s · direct %d + %d IP · proxy %d + %d IP · block %d + %d IP\n", rp.RouteOrder, len(rp.DirectSites), len(rp.DirectIP), len(rp.ProxySites), len(rp.ProxyIP), len(rp.BlockSites), len(rp.BlockIP))
 	}
-	fmt.Println("Профиль INCY ·", strings.TrimSpace(fit(rp.Name, 100)))
-	fmt.Printf("Порядок %s · direct %d + %d IP · proxy %d + %d IP · block %d + %d IP\n", rp.RouteOrder, len(rp.DirectSites), len(rp.DirectIP), len(rp.ProxySites), len(rp.ProxyIP), len(rp.BlockSites), len(rp.BlockIP))
 	if bridge.ServiceInstalled() {
 		s, _, db, e := resolveServer("")
 		if db != nil {

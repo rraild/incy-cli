@@ -7,6 +7,7 @@ import (
 )
 
 type mobileView struct {
+	language
 	vpn              mobileVPN
 	servers          []mobileShortcut
 	catalog          []mobileServer
@@ -39,7 +40,7 @@ func (m *mobileView) reload(run mobileRunner) {
 	var err error
 	m.catalog, err = mobileServers()
 	if err != nil {
-		m.message = "Список недоступен · o открыть INCY · r обновить"
+		m.message = m.tr("Список недоступен · o открыть INCY · r обновить", "List unavailable · o open INCY · r refresh")
 	} else {
 		for i, s := range m.catalog {
 			if initial && s.Selected || cursor != "" && cursor == s.id {
@@ -70,7 +71,7 @@ func (m *mobileView) frame(width, height int) string {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s%s%s", line, color, fit(text, w), reset)
 	}
 	if height < 6 || w < 24 {
-		draw(warning, " INCY · q выход")
+		draw(warning, m.tr(" INCY · q выход", " INCY · q quit"))
 		return b.String() + "\x1b[J"
 	}
 	state, color := m.vpn.state, accent
@@ -78,10 +79,10 @@ func (m *mobileView) frame(width, height int) string {
 		color = green
 	}
 	if state == "" {
-		state, color = "Нет профиля", warning
+		state, color = m.tr("Нет профиля", "No profile"), warning
 	}
-	draw(color, fmt.Sprintf(" INCY mobile · %s · Серверов: %d · * выбран", state, len(m.catalog)))
-	traffic := " Системный VPN macOS"
+	draw(color, fmt.Sprintf(m.tr(" INCY mobile · %s · Серверов: %d · * выбран", " INCY mobile · %s · Servers: %d · * selected"), state, len(m.catalog)))
+	traffic := m.tr(" Системный VPN macOS", " macOS system VPN")
 	if m.vpn.stats {
 		traffic = " ↓ " + formatBytes(m.vpn.in) + "   ↑ " + formatBytes(m.vpn.out)
 	}
@@ -92,9 +93,9 @@ func (m *mobileView) frame(width, height int) string {
 		text, style := "", ""
 		switch {
 		case i == 0:
-			text = "Управление VPN · текущий сервер"
+			text = m.tr("Управление VPN · текущий сервер", "VPN controls · current server")
 		case i <= len(m.servers):
-			text = "Команда: " + m.servers[i-1].label()
+			text = m.tr("Команда: ", "Shortcut: ") + m.servers[i-1].label()
 		case i < len(m.servers)+1+len(m.catalog):
 			idx := i - len(m.servers) - 1
 			text = m.catalog[idx].line(idx, w-2)
@@ -107,34 +108,36 @@ func (m *mobileView) frame(width, height int) string {
 		}
 		draw(style, "  "+text)
 	}
-	action := "подключить VPN"
+	action := m.tr("подключить VPN", "connect VPN")
 	if s, ok := m.serverRow(); ok {
-		action = "подключить · " + displayServerName(s.Name)
+		action = m.tr("подключить · ", "connect · ") + displayServerName(s.Name)
 	} else if m.row > 0 {
-		action = "запустить команду"
+		action = m.tr("запустить команду", "run shortcut")
 	} else if m.vpn.state == "Connected" {
-		action = "отключить VPN"
+		action = m.tr("отключить VPN", "disconnect VPN")
 	}
 	switch {
 	case m.problem != "":
 		draw(warning, " "+m.problem)
 	case m.confirm:
-		draw(warning, " Enter: "+action+"?  Esc отмена")
+		draw(warning, " Enter: "+action+m.tr("?  Esc отмена", "?  Esc cancel"))
 	case m.message != "":
 		draw(warning, " "+m.message)
 	default:
 		draw(accent, " Enter: "+action)
 	}
 	if m.confirm {
-		draw(muted, " Esc отмена · q выход")
+		draw(muted, m.tr(" Esc отмена · q выход", " Esc cancel · q quit"))
+	} else if w < 54 {
+		draw(muted, m.tr(" q выход  l RU/EN  ↑↓", " q quit  l RU/EN  ↑↓"))
 	} else {
-		draw(muted, " q выход · o INCY · r обновить · ↑↓ выбор")
+		draw(muted, m.tr(" q выход · o INCY · r обновить · ↑↓ выбор · l RU/EN", " q quit · o INCY · r refresh · ↑↓ move · l RU/EN"))
 	}
 	return b.String() + "\x1b[J"
 }
 
 func (m *mobileView) openApp(run mobileRunner) {
-	m.message = "Выбери сервер в окне INCY"
+	m.message = m.tr("Выбери сервер в окне INCY", "Select a server in INCY")
 	if err := run.openApp(); err != nil {
 		m.message = err.Error()
 	}
@@ -158,7 +161,7 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 			selection = m.servers[m.row-1]
 		}
 		_, err := run.change(m.row > 0 || m.vpn.state == "Disconnected", selection, m.vpn.id)
-		m.message = "Запрос отправлен в macOS"
+		m.message = m.tr("Запрос отправлен в macOS", "Request sent to macOS")
 		if err != nil {
 			m.message = err.Error()
 		}
@@ -169,6 +172,8 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 	switch key {
 	case keyEsc:
 		return true
+	case keyLanguage:
+		m.message = m.toggleLanguage(tuiStorePath())
 	case keyUp:
 		m.row = max(0, m.row-1)
 	case keyDown:
@@ -182,13 +187,13 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 			if err != nil {
 				m.message = err.Error()
 			} else {
-				m.message = "Подключено · " + displayServerName(s.Name)
+				m.message = m.tr("Подключено · ", "Connected · ") + displayServerName(s.Name)
 			}
 			return false
 		}
 		m.confirm = m.vpn.id != "" && (m.vpn.state == "Connected" || m.vpn.state == "Disconnected")
 	default:
-		if ev.key == keyText && strings.ContainsRune("oOщЩ", ev.r) {
+		if ev.key == keyText && shortcutRune(ev.r) == 'o' {
 			m.openApp(run)
 		}
 	}
@@ -199,7 +204,12 @@ func (run mobileRunner) tui() (int, error) {
 	if !isTTY() {
 		return 1, fmt.Errorf("mobile tui needs a terminal; use mobile status")
 	}
-	var m mobileView
+	session, err := beginSession()
+	if err != nil {
+		return 1, err
+	}
+	defer session.Close()
+	m := mobileView{language: loadLanguage(tuiStorePath())}
 	m.reload(run)
 	restore, err := rawMode()
 	if err != nil {
@@ -209,7 +219,7 @@ func (run mobileRunner) tui() (int, error) {
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
-	keys := keyEvents()
+	keys := sessionKeys(session, keyEvents())
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -227,7 +237,7 @@ func (run mobileRunner) tui() (int, error) {
 					continue
 				}
 				if s, ok := m.serverRow(); ok && ev.key == keyEnter {
-					m.message = "Подключение · " + displayServerName(s.Name)
+					m.message = m.tr("Подключение · ", "Connecting · ") + displayServerName(s.Name)
 					fmt.Print(m.frame(w, h))
 				}
 				if m.handle(run, ev) {

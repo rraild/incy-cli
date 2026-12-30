@@ -39,11 +39,11 @@ func probeGateway(socket string) gatewayHealth {
 	return gatewayHealth{socket: checkSOCKS("unix", socket) == nil, relay: checkSOCKS("tcp4", gatewayLoopback) == nil}
 }
 
-func gatewayMark(ok bool) string {
+func (l language) gatewayMark(ok bool) string {
 	if ok {
 		return "OK"
 	}
-	return "недоступен"
+	return l.tr("недоступен", "unavailable")
 }
 
 func gatewayStatus(socket string, showIP bool) (string, error) {
@@ -53,7 +53,7 @@ func gatewayStatus(socket string, showIP bool) (string, error) {
 		return "", err
 	}
 	p := m.list[m.current]
-	fmt.Printf("INCY gateway · %s · %s\n  SOCKS5 · Unix: %s\n  %s: %s\n", displayServerName(p.Name), p.protocol(), gatewayMark(h.socket), gatewayLoopback, gatewayMark(h.relay))
+	fmt.Printf("INCY gateway · %s · %s\n  SOCKS5 · Unix: %s\n  %s: %s\n", displayServerName(p.Name), p.protocol(), m.gatewayMark(h.socket), gatewayLoopback, m.gatewayMark(h.relay))
 	if showIP && (!h.socket || !h.relay) {
 		return "", errors.New("gateway or local relay unavailable; cannot check public IP")
 	}
@@ -106,17 +106,17 @@ func (m *gatewayMenu) frame(h gatewayHealth, w, height int) string {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s%s%s", row, style, fit(text, w-1), reset)
 	}
 	if w < 24 || height < 6 {
-		line(warning, " INCY · q выход")
+		line(warning, m.tr(" INCY · q выход", " INCY · q quit"))
 	} else {
-		line(accent, fmt.Sprintf(" INCY gateway · %d/%d · * выбран", m.cursor+1, len(m.list)))
+		line(accent, fmt.Sprintf(m.tr(" INCY gateway · %d/%d · * выбран", " INCY gateway · %d/%d · * selected"), m.cursor+1, len(m.list)))
 		status := func(label string, ok bool) {
 			style := warning
 			if ok {
 				style = green
 			}
-			line(style, " "+label+": "+gatewayMark(ok))
+			line(style, " "+label+": "+m.gatewayMark(ok))
 		}
-		status("Шлюз SOCKS5", h.socket)
+		status(m.tr("Шлюз SOCKS5", "SOCKS5 gateway"), h.socket)
 		status(gatewayLoopback, h.relay)
 		rows := height - 5
 		m.scroll = scrollOffset(m.scroll, m.cursor, len(m.list), rows)
@@ -133,9 +133,13 @@ func (m *gatewayMenu) frame(h gatewayHealth, w, height int) string {
 		if m.notice != "" {
 			line(warning, " "+m.notice)
 		} else {
-			line(muted, " Смена сервера прервёт текущие соединения приложений")
+			line(muted, m.tr(" Смена сервера прервёт текущие соединения приложений", " Switching servers interrupts active connections"))
 		}
-		line(accent, " ↑↓ выбор · Enter подключить · r обновить · q/Esc выход")
+		hint := m.tr(" ↑↓ выбор · Enter подключить · r обновить · q/Esc выход · l RU/EN", " ↑↓ move · Enter connect · r refresh · q/Esc quit · l RU/EN")
+		if w < 67 {
+			hint = m.tr(" q выход  l RU/EN  ↑↓", " q quit  l RU/EN  ↑↓")
+		}
+		line(accent, hint)
 	}
 	return b.String() + "\x1b[J"
 }
@@ -144,6 +148,11 @@ func gatewayTUI(socket string) (int, error) {
 	if !isTTY() {
 		return 1, errors.New("gateway tui needs a terminal; use incy-cli status")
 	}
+	session, err := beginSession()
+	if err != nil {
+		return 1, err
+	}
+	defer session.Close()
 	m, err := readGatewayMenu()
 	if err != nil {
 		return 1, err
@@ -156,7 +165,7 @@ func gatewayTUI(socket string) (int, error) {
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
-	keys := keyEvents()
+	keys := sessionKeys(session, keyEvents())
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	h := probeGateway(socket)
@@ -171,7 +180,7 @@ func gatewayTUI(socket string) (int, error) {
 				m.notice = err.Error()
 			} else {
 				m.current = m.cursor
-				m.notice = "Подключено: " + displayServerName(m.list[m.current].Name)
+				m.notice = m.tr("Подключено: ", "Connected: ") + displayServerName(m.list[m.current].Name)
 			}
 			h = probeGateway(socket)
 		case <-tick.C:
@@ -196,6 +205,8 @@ func gatewayTUI(socket string) (int, error) {
 				switch key {
 				case keyQuit, keyEsc:
 					return 0, nil
+				case keyLanguage:
+					m.notice = m.toggleLanguage(tuiStorePath())
 				case keyUp:
 					m.cursor = max(0, m.cursor-1)
 					m.notice = ""
@@ -211,7 +222,7 @@ func gatewayTUI(socket string) (int, error) {
 					}
 					h = probeGateway(socket)
 				case keyEnter:
-					m.notice = "Проверка и подключение…"
+					m.notice = m.tr("Проверка и подключение…", "Checking and connecting…")
 					result = make(chan error, 1)
 					go func(p gatewayProfile, done chan<- error) { done <- switchGateway(socket, p) }(m.list[m.cursor], result)
 				}

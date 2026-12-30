@@ -28,6 +28,11 @@ func cmdOn(args []string) (int, error) {
 	if opts.TUN && opts.CorePath != "" {
 		return 2, fmt.Errorf("--core requires --proxy")
 	}
+	session, err := beginSession()
+	if err != nil {
+		return 1, err
+	}
+	defer session.Close()
 	srv, _, db, err := resolveServer(strings.Join(fs.Args(), " "))
 	if err != nil {
 		return 1, err

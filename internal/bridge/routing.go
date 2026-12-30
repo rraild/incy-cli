@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"incy-cli/internal/paths"
+	"incy-cli/internal/prefs"
 )
 
 // Only read the normalized profile saved by Desktop. Subscription URLs,
@@ -27,10 +28,20 @@ type RoutingProfile struct {
 	RemoteDNSType, RemoteDNSDomain, RemoteDNSIP, RemoteDNS         string
 	DomesticDNSType, DomesticDNSDomain, DomesticDNSIP, DomesticDNS string
 	DNSHosts                                                       map[string]any
+	processes                                                      []string // Desktop preferences only, never read from a downloaded profile
+}
+
+func (r *RoutingProfile) HasProfile() bool { return r != nil && r.GlobalProxy != nil }
+func (r *RoutingProfile) ProcessCount() int {
+	if r == nil {
+		return 0
+	}
+	return len(r.processes)
 }
 
 func LoadRouting(p paths.Paths) (*RoutingProfile, error) {
-	var prefs struct {
+	var settings struct {
+		prefs.PerApp
 		RoutingProfilesEnabled bool
 		SelectedProfileID      string
 	}
@@ -41,18 +52,28 @@ func LoadRouting(p paths.Paths) (*RoutingProfile, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(data, &prefs); err != nil {
+	if err = json.Unmarshal(data, &settings); err != nil {
 		return nil, fmt.Errorf("read routing preferences: %w", err)
 	}
-	id := prefs.SelectedProfileID
-	if !prefs.RoutingProfilesEnabled || id == "" {
-		return nil, nil
+	processes, err := settings.Processes()
+	if err != nil {
+		return nil, err
 	}
-	// Built-ins have no downloaded file. Keep their embedded server policy.
-	if IsBuiltinRoutingProfile(id) {
-		return nil, nil
+	id := settings.SelectedProfileID
+	var rp *RoutingProfile
+	if settings.RoutingProfilesEnabled && id != "" && !IsBuiltinRoutingProfile(id) {
+		rp, err = LoadRoutingProfile(p, id)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return LoadRoutingProfile(p, id)
+	if len(processes) > 0 {
+		if rp == nil {
+			rp = &RoutingProfile{}
+		}
+		rp.processes = processes
+	}
+	return rp, nil
 }
 
 // IsBuiltinRoutingProfile reports whether id is one of the app's embedded
@@ -148,6 +169,14 @@ func (r *RoutingProfile) Key(serverKey string) string {
 	}
 	policy := *r
 	policy.Name, policy.ID = "", ""
+	// Keep existing approvals valid when there are no process exceptions.
+	if len(r.processes) > 0 {
+		apps, _ := json.Marshal(r.processes)
+		serverKey = fmt.Sprintf("%x", sha256.Sum256(append([]byte(serverKey+"\x00process-bypass-v1\x00"), apps...)))
+		if !r.HasProfile() {
+			return serverKey
+		}
+	}
 	b, _ := json.Marshal(policy)
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(serverKey+"\x00routing-v1\x00"), b...)))
 }

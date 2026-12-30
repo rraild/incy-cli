@@ -139,24 +139,24 @@ func (m *tuiModel) quotaInfo() (string, bool) {
 	switch {
 	case s.Total > 0:
 		pct := float64(used) / float64(s.Total) * 100
-		parts = append(parts, fmt.Sprintf("Трафик %s / %s (%.0f%%)", formatBytes(used), formatBytes(s.Total), pct))
+		parts = append(parts, fmt.Sprintf(m.tr("Трафик %s / %s (%.0f%%)", "Traffic %s / %s (%.0f%%)"), formatBytes(used), formatBytes(s.Total), pct))
 		if used >= s.Total {
 			warn = true
 		}
 	case used > 0:
-		parts = append(parts, "Трафик "+formatBytes(used))
+		parts = append(parts, m.tr("Трафик ", "Traffic ")+formatBytes(used))
 	}
 	if s.Expire > 0 {
 		now := m.currentTime()
 		exp := expiryTime(s.Expire)
 		left := exp.Sub(now)
 		if left <= 0 {
-			parts = append(parts, "срок истёк "+exp.Format("02.01.2006"))
+			parts = append(parts, m.tr("срок истёк ", "expired ")+exp.Format("02.01.2006"))
 			warn = true
 		} else {
-			date := "до " + exp.Format("02.01.2006")
+			date := m.tr("до ", "until ") + exp.Format("02.01.2006")
 			if days := int(left / (24 * time.Hour)); days > 0 {
-				date += fmt.Sprintf(" (%d дн.)", days)
+				date += fmt.Sprintf(m.tr(" (%d дн.)", " (%dd)"), days)
 			}
 			parts = append(parts, date)
 		}

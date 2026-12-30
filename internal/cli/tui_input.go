@@ -14,6 +14,9 @@ const (
 	keyQuit
 	keyUp
 	keyDown
+	keyLeft
+	keyRight
+	keyLanguage
 	keyEnter
 	keyPing
 	keyRefresh
@@ -23,6 +26,8 @@ const (
 	keyOnlyFavorites
 	keySort
 	keyRouting
+	keyApps
+	keyTab
 	keyEsc
 	keyBackspace
 	keyText // a printable rune, stored in tuiEvent.r
@@ -34,28 +39,42 @@ type tuiEvent struct {
 	r   rune
 }
 
-// normalKey maps a typed rune to a command. Latin letters and the matching
-// Russian layout keys are accepted, so hotkeys work without switching layout.
+// Map physical keys only in command mode. Search queries and paths receive
+// the original runes, including punctuation and case.
+func shortcutRune(r rune) rune {
+	const latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,./"
+	for i, key := range []rune("йцукенгшщзхъфывапролджэячсмитьбю.") {
+		if key == unicode.ToLower(r) {
+			return rune(latin[i])
+		}
+	}
+	return unicode.ToLower(r)
+}
+
 func normalKey(r rune) tuiKey {
-	switch r {
-	case 'q', 'Q', 'й', 'Й':
+	switch shortcutRune(r) {
+	case 'q':
 		return keyQuit
-	case 'p', 'P', 'з', 'З':
+	case 'p':
 		return keyPing
-	case 'r', 'R', 'к', 'К':
+	case 'r':
 		return keyRefresh
-	case 'i', 'I', 'ш', 'Ш':
+	case 'i':
 		return keyInstall
 	case '/':
 		return keySearch
-	case 'f', 'F', 'а', 'А':
+	case 'f':
 		return keyFavorite
-	case 'v', 'V', 'м', 'М':
+	case 'v':
 		return keyOnlyFavorites
-	case 's', 'S', 'ы', 'Ы':
+	case 's':
 		return keySort
-	case 't', 'T', 'е', 'Е':
+	case 't':
 		return keyRouting
+	case 'a':
+		return keyApps
+	case 'l':
+		return keyLanguage
 	}
 	return keyIgnore
 }
@@ -90,6 +109,10 @@ func parseKeys(b []byte) []tuiEvent {
 						evs = append(evs, tuiEvent{key: keyUp})
 					case 'B':
 						evs = append(evs, tuiEvent{key: keyDown})
+					case 'C':
+						evs = append(evs, tuiEvent{key: keyRight})
+					case 'D':
+						evs = append(evs, tuiEvent{key: keyLeft})
 					default:
 						evs = append(evs, tuiEvent{key: keyIgnore})
 					}
@@ -104,6 +127,9 @@ func parseKeys(b []byte) []tuiEvent {
 				i++
 			}
 			evs = append(evs, tuiEvent{key: keyEnter})
+			i++
+		case c == '\t':
+			evs = append(evs, tuiEvent{key: keyTab})
 			i++
 		case c == 0x03:
 			evs = append(evs, tuiEvent{key: keyQuit})

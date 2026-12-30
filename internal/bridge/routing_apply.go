@@ -3,6 +3,7 @@ package bridge
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -62,13 +63,65 @@ func (r *RoutingProfile) Apply(raw string) (string, error) {
 		routing = map[string]any{}
 		cfg["routing"] = routing
 	}
+	if r.HasProfile() {
+		if err := r.applyProfile(cfg, routing); err != nil {
+			return "", err
+		}
+	}
+	if len(r.processes) > 0 {
+		if err := r.applyProcesses(cfg, routing); err != nil {
+			return "", err
+		}
+	}
+	b, err := json.Marshal(cfg)
+	return string(b), err
+}
+
+// The direct rule precedes site/IP rules but leaves DNS and the server's
+// fallback (including balancers) intact. configureTUN prepends virtual DNS.
+func (r *RoutingProfile) applyProcesses(cfg, routing map[string]any) error {
+	outs, _ := cfg["outbounds"].([]any)
+	direct := ""
+	for _, v := range outs {
+		out, _ := v.(map[string]any)
+		if out["protocol"] == "freedom" {
+			if tag, _ := out["tag"].(string); tag != "" {
+				direct = tag
+				if tag == "direct" {
+					break
+				}
+			}
+		}
+	}
+	if direct == "" {
+		return fmt.Errorf("Per App Proxy requires a direct freedom outbound")
+	}
+	rules, _ := routing["rules"].([]any)
+	i := 0
+	for ; i < len(rules); i++ {
+		rule, _ := rules[i].(map[string]any)
+		if rule["outboundTag"] != "dns_out" && rule["outboundTag"] != "dns" && !isProfileDNS(rule) {
+			break
+		}
+	}
+	rule := destination{"outboundTag", direct}.rule("process", r.processes)
+	routing["rules"] = slices.Insert(rules, i, any(rule))
+	return nil
+}
+
+func isProfileDNS(rule map[string]any) bool {
+	tags, _ := rule["inboundTag"].([]string)
+	return len(tags) == 1 && strings.HasPrefix(tags[0], "incy-dns-")
+}
+
+func (r *RoutingProfile) applyProfile(cfg, routing map[string]any) error {
 	dst, err := destinations(cfg, routing)
 	if err != nil {
-		return "", err
+		return err
 	}
 	rules, err := r.configureDNS(cfg, dst)
 	if err != nil {
-		return "", err
+		return err
 	}
 	groups := map[string]struct{ sites, ips []string }{
 		"block": {r.BlockSites, r.BlockIP}, "proxy": {r.ProxySites, r.ProxyIP}, "direct": {r.DirectSites, r.DirectIP},
@@ -88,8 +141,7 @@ func (r *RoutingProfile) Apply(raw string) (string, error) {
 	}
 	routing["rules"] = append(rules, dst[fallback].rule("network", "tcp,udp"))
 	routing["domainStrategy"] = r.DomainStrategy
-	b, err := json.Marshal(cfg)
-	return string(b), err
+	return nil
 }
 
 func dnsAddress(kind, domain, ip, legacy string) (string, error) {

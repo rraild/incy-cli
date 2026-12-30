@@ -15,6 +15,7 @@ import (
 )
 
 const serviceName = "IncyCliTunnel"
+const connectionRefused = windows.WSAECONNREFUSED
 const serviceRights = windows.SERVICE_QUERY_STATUS | windows.SERVICE_START | windows.SERVICE_STOP
 
 func serviceDir() (string, error) {
@@ -116,6 +117,33 @@ func startService(opts SpawnOpts) (*Status, error) {
 		return nil, fmt.Errorf("service did not report the expected profile")
 	}
 	return st, nil
+}
+
+// quit must also detect a running CLI service with a missing current.json.
+func stopCLIService() error {
+	s, err := openService(windows.SERVICE_QUERY_STATUS)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	info, err := s.Query()
+	if err != nil || info.State == svc.Stopped {
+		return err
+	}
+	if info.State == svc.StopPending {
+		_, err = awaitService(s, svc.Stopped)
+		return err
+	}
+	if info.State == svc.StartPending {
+		info, err = awaitService(s, svc.Running)
+		if err != nil {
+			return err
+		}
+	}
+	return stopService(&Status{PID: int(info.ProcessId)})
 }
 
 func stopService(st *Status) error {

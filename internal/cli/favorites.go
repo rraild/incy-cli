@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 // state directory and never touches the app's preferences.json.
 type tuiStore struct {
 	Favorites []string `json:"favorites"`
+	Language  language `json:"language,omitempty"`
 }
 
 // tuiStorePath returns the path of the TUI state file.
@@ -53,12 +55,43 @@ func saveFavorites(path string, set map[string]bool) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	data, err := json.MarshalIndent(tuiStore{Favorites: ids}, "", "  ")
+	return saveTUIField(path, "favorites", ids)
+}
+
+// Merge with the latest settings so changing languages preserves favorites
+// and vice versa, including settings written by another open menu.
+func saveTUIField(path, field string, value any) error {
+	data, err := os.ReadFile(path)
+	fields := map[string]json.RawMessage{}
+	if err == nil {
+		if json.Unmarshal(data, &fields) != nil || fields == nil {
+			return errors.New("invalid tui.json")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	fields[field], err = json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	data, err = json.MarshalIndent(fields, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".tui-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

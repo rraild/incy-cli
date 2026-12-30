@@ -55,26 +55,49 @@ func logFilePath() string {
 func LogPath() string { return logFilePath() }
 
 // ReadStatus returns the daemon status if the daemon is alive.
-// A stale file (dead pid / unreachable port) is removed and reported as nil.
+// A stale file with a refused connection is removed and reported as nil.
 func ReadStatus() *Status {
 	if st := serviceStatus(); st != nil {
 		return st
 	}
-	data, err := os.ReadFile(statusFilePath())
-	if err != nil {
-		return nil
-	}
-	var st Status
-	if err := json.Unmarshal(data, &st); err != nil {
-		return nil
+	st, _ := daemonStatus()
+	return st
+}
+
+func daemonStatus() (*Status, error) {
+	st, err := readDaemonFile()
+	if err != nil || st == nil {
+		return nil, err
 	}
 	conn, err := net.DialTimeout("tcp", st.Addr, 500*time.Millisecond)
 	if err != nil {
+		if !errors.Is(err, connectionRefused) {
+			return nil, err
+		}
 		_ = os.Remove(statusFilePath())
-		return nil
+		return nil, nil
 	}
 	conn.Close()
-	return &st
+	return st, nil
+}
+
+func readDaemonFile() (*Status, error) {
+	data, err := os.ReadFile(statusFilePath())
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var st Status
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("invalid daemon status: %w", err)
+	}
+	host, _, err := net.SplitHostPort(st.Addr)
+	if err != nil || host != "127.0.0.1" || st.Token == "" {
+		return nil, errors.New("invalid daemon control endpoint")
+	}
+	return &st, nil
 }
 
 // Send issues one control command to the daemon.
@@ -218,6 +241,19 @@ func ReportStartError(launch string, err error) {
 	}
 }
 
+// StopAll also checks for a separate proxy hidden by the service in ReadStatus.
+func StopAll() error {
+	return errors.Join(stopCLIService(), stopDaemon())
+}
+
+func stopDaemon() error {
+	st, err := daemonStatus()
+	if err != nil || st == nil {
+		return err
+	}
+	return Stop(st)
+}
+
 func Stop(st *Status) error {
 	if st.Service {
 		return stopService(st)
@@ -230,11 +266,16 @@ func Stop(st *Status) error {
 		return fmt.Errorf("stop daemon: %v", reply["error"])
 	}
 	for range 100 {
-		current := ReadStatus()
+		// Give the daemon time to remove the file before opening it again.
+		// On Windows an open reader can prevent deletion.
+		time.Sleep(100 * time.Millisecond)
+		current, err := readDaemonFile()
+		if err != nil {
+			return fmt.Errorf("confirm daemon shutdown: %w", err)
+		}
 		if current == nil || current.Token != st.Token {
 			return nil
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("daemon did not confirm shutdown")
 }

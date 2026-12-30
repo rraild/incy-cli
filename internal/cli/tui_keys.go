@@ -8,6 +8,14 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 	if ev.key == keyQuit {
 		return true
 	}
+	editing := m.search || m.apps != nil && (m.apps.search || m.apps.tab == pathTab)
+	if !editing && ev.key == keyText && normalKey(ev.r) == keyQuit {
+		return true
+	}
+	if m.apps != nil {
+		m.handleAppKey(ev)
+		return false
+	}
 	if m.confirmInstall {
 		m.confirmInstall = false
 		if ev.key == keyEnter {
@@ -32,6 +40,8 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 		return true
 	case keyUp:
 		m.move(-1)
+	case keyLanguage:
+		m.msg = m.toggleLanguage(m.favPath)
 	case keyDown:
 		m.move(1)
 	case keyEnter:
@@ -57,7 +67,7 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 		m.onlyFav = !m.onlyFav
 		m.rebuildView()
 		if m.onlyFav {
-			m.msg = "Только избранные · v показывает все"
+			m.msg = m.tr("Только избранные · v показывает все", "Favorites only · v shows all")
 		} else {
 			m.msg = ""
 		}
@@ -65,12 +75,14 @@ func (m *tuiModel) handleKey(ev tuiEvent) bool {
 		m.sortPing = !m.sortPing
 		m.rebuildView()
 		if m.sortPing {
-			m.msg = "Сортировка: по пингу"
+			m.msg = m.tr("Сортировка: по пингу", "Sorted by latency")
 		} else {
-			m.msg = "Сортировка: порядок базы"
+			m.msg = m.tr("Сортировка: порядок базы", "Database order")
 		}
 	case keyRouting:
 		m.openRoutingPicker()
+	case keyApps:
+		m.openApps()
 	}
 	return false
 }
@@ -106,7 +118,7 @@ func (m *tuiModel) handleSearchKey(ev tuiEvent) {
 	case keyEnter:
 		m.search = false
 		if m.query != "" {
-			m.msg = fmt.Sprintf("Фильтр «%s» · найдено %d из %d", clip(m.query, 24), len(m.view), len(m.servers))
+			m.msg = fmt.Sprintf(m.tr("Фильтр «%s» · найдено %d из %d", "Filter “%s” · %d of %d"), clip(m.query, 24), len(m.view), len(m.servers))
 		}
 	case keyEsc:
 		m.search = false

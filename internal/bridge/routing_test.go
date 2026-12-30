@@ -100,6 +100,63 @@ func TestRouting(t *testing.T) {
 	}
 }
 
+func TestRoutingPerApp(t *testing.T) {
+	p := paths.Paths{PrefsDir: t.TempDir()}
+	routingFile(t, filepath.Join(p.PrefsDir, "routing", "custom.json"), `{"id":"custom","globalProxy":true,"directSites":["domain:example.test"],"remoteDNSIP":"192.0.2.1","domesticDNSIP":"192.0.2.2","processes":["injected.exe"]}`)
+	const raw = `{"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"dns_out","protocol":"dns"},{"tag":"block","protocol":"blackhole"},{"tag":"node","protocol":"vless"}],"routing":{"balancers":[{"tag":"pool"}],"rules":[{"outboundTag":"dns_out","port":"53"},{"network":"tcp,udp","balancerTag":"pool"}]}}`
+	for _, id := range []string{"", "default", "bypass_lan", "bypass_cn", "custom"} {
+		load := func(enabled bool, apps string) *RoutingProfile {
+			t.Helper()
+			routingFile(t, p.PrefsPath(), fmt.Sprintf(`{"routingProfilesEnabled":%t,"selectedProfileId":%q,"perAppProxyEnabled":%t,"perAppProxyMode":"bypass","perAppProxyApps":%s}`, id != "", id, enabled, apps))
+			rp, err := LoadRouting(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return rp
+		}
+		base := load(false, `["test.exe"]`)
+		if base.ProcessCount() != 0 || id != "custom" && base.Key("server") != "server" {
+			t.Fatal("disabled bypass modified policy")
+		}
+		rp := load(true, `["test.exe","b.exe"]`)
+		key := rp.Key("server")
+		if rp.HasProfile() != (id == "custom") || rp.ProcessCount() != 2 || key == base.Key("server") || key == load(true, `["test.exe"]`).Key("server") || key != load(true, `["b.exe","test.exe"]`).Key("server") {
+			t.Fatal("incorrect approval key", id)
+		}
+		cfg, err := rp.Apply(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := BuildConfig(cfg, MinimalServer{}, Options{TUN: true, SocksPort: 10808, HTTPPort: 10809})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Routing struct {
+				Rules []struct {
+					Process                  []string
+					OutboundTag, BalancerTag string
+				}
+				Balancers []any
+			}
+		}
+		if err := json.Unmarshal([]byte(built), &got); err != nil {
+			t.Fatal(err)
+		}
+		rules := got.Routing.Rules
+		idx := 2 // TUN DNS, original DNS, process, fallback
+		if id == "custom" {
+			idx = 3
+		} // two profile DNS rules
+		if len(rules) <= idx+1 || rules[0].OutboundTag != "incy-cli-dns" || rules[idx].OutboundTag != "direct" || strings.Join(rules[idx].Process, ",") != "b.exe,test.exe" || rules[len(rules)-1].BalancerTag != "pool" || len(got.Routing.Balancers) != 1 || strings.Contains(built, "injected.exe") {
+			t.Fatalf("%s: bad process priority: %+v", id, rules)
+		}
+		if _, err := rp.Apply(`{"outbounds":[]}`); err == nil {
+			t.Fatal("missing direct outbound")
+		}
+	}
+}
+
 func TestRoutingFiles(t *testing.T) {
 	p := paths.Paths{PrefsDir: t.TempDir(), DataDir: t.TempDir()}
 	rp, err := LoadRouting(p)

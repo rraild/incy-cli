@@ -46,7 +46,7 @@ func (m *tuiModel) toggleConnect() {
 	m.refreshStatus()
 	cur, has := m.selected()
 	if m.connected != nil && (!has || m.servers[cur].ID == m.connected.ServerID) {
-		m.busy = "Отключение…"
+		m.busy = m.tr("Отключение…", "Disconnecting…")
 		m.render()
 		err := bridge.Stop(m.connected)
 		m.busy = ""
@@ -60,13 +60,13 @@ func (m *tuiModel) toggleConnect() {
 		return
 	}
 	srv := m.servers[cur]
-	m.busy = "Подключение · " + displayServerName(srv.Name)
+	m.busy = m.tr("Подключение · ", "Connecting · ") + displayServerName(srv.Name)
 	m.render()
 	_, err := connect(bridge.SpawnOpts{TUN: m.tun, ServerID: srv.ID, ProfileKey: bridge.ProfileKey(srv.ID, srv.FullConfig), TestURL: m.testURL, LogLevel: "warning"})
 	m.busy = ""
 	m.refreshStatus()
 	if err != nil {
-		m.msg = err.Error()
+		m.msg = m.appError(err).Error()
 		return
 	}
 	m.msg = ""
@@ -105,10 +105,10 @@ func (m *tuiModel) pingAll() {
 
 func (m *tuiModel) manageService() {
 	action := "install"
-	m.busy = "Установка службы…"
+	m.busy = m.tr("Установка службы…", "Installing service…")
 	if m.serviceReady {
 		action = "refresh"
-		m.busy = "Обновление профилей…"
+		m.busy = m.tr("Обновление профилей…", "Refreshing profiles…")
 	}
 	m.render()
 	err := bridge.ServiceCommand(action, io.Discard)
@@ -118,6 +118,6 @@ func (m *tuiModel) manageService() {
 		m.msg = err.Error()
 	} else {
 		m.loadRouting()
-		m.msg = "Служба готова · выбери сервер и нажми Enter"
+		m.msg = m.tr("Служба готова · выбери сервер и нажми Enter", "Service ready · select a server and press Enter")
 	}
 }

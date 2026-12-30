@@ -54,6 +54,22 @@ func TestProfileApproval(t *testing.T) {
 	}
 }
 
+func TestProfileApprovalPerApp(t *testing.T) {
+	rp := RoutingProfile{processes: []string{"C:/Apps/Browser/browser.exe"}}
+	raw, err := rp.Apply(probeConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := approveProfile(incydb.Server{ID: "server", FullConfig: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := p.build(10808, 10809)
+	if err != nil || !strings.Contains(built, `"process":["C:/Apps/Browser/browser.exe"]`) {
+		t.Fatal("lost process rule in protected profile", err)
+	}
+}
+
 func TestServicePermissions(t *testing.T) {
 	if serviceRights != 0x34 {
 		t.Fatal("expected query/start/stop permissions only")

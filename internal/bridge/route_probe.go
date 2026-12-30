@@ -1,9 +1,12 @@
 package bridge
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"regexp"
 	"time"
 
@@ -16,7 +19,7 @@ var hostPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$")
 // exit is redirected to a separate loopback listener. No server secrets,
 // subscription transports, system routes or public DNS servers are used.
 func (r *RoutingProfile) ProbeRoute(p paths.Paths, host string) (string, error) {
-	if r == nil {
+	if !r.HasProfile() {
 		return "", fmt.Errorf("select a downloaded routing profile in INCY first")
 	}
 	if !hostPattern.MatchString(host) {
@@ -26,6 +29,13 @@ func (r *RoutingProfile) ProbeRoute(p paths.Paths, host string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	// A domain probe should not depend on whether incy-cli itself is excluded.
+	policy := *r
+	policy.processes = nil
+	return policy.probe(geo, host)
+}
+
+func (r *RoutingProfile) probe(geo, host string) (string, error) {
 	raw, err := r.Apply(probeConfig)
 	if err != nil {
 		return "", err
@@ -47,7 +57,16 @@ func (r *RoutingProfile) ProbeRoute(p paths.Paths, host string) (string, error) 
 		defer ln.Close()
 		go func(tag string) {
 			if c, err := ln.Accept(); err == nil {
-				c.Close()
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil {
+					return
+				}
+				req.Body.Close()
+				if _, err := io.WriteString(c, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"); err != nil {
+					return
+				}
 				result <- tag
 			}
 		}(out["tag"].(string))
@@ -86,9 +105,19 @@ func (r *RoutingProfile) ProbeRoute(p paths.Paths, host string) (string, error) 
 		return "", err
 	}
 	defer c.Close()
-	c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	c.SetDeadline(time.Now().Add(3 * time.Second))
 	if _, err = fmt.Fprintf(c, "GET http://%s/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host, host); err != nil {
 		return "", err
+	}
+	// Finish the entire loopback exchange before stopping the core. Stopping
+	// immediately on Accept can race the Linux runtime's forwarding tasks.
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		return "", fmt.Errorf("route probe response: %w", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return "", fmt.Errorf("route probe HTTP status %d", resp.StatusCode)
 	}
 	select {
 	case tag := <-result:

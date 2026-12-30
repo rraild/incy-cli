@@ -15,8 +15,8 @@ func TestFrames(t *testing.T) {
 	m.servers[42].Name = "🇵🇱 Варшава 🇯🇵 東京\r\n\x1b[2J"
 	row := regexp.MustCompile("\\x1b\\[[0-9]+;1H")
 	vt := regexp.MustCompile("\\x1b\\[[0-9;]*[mKJ]")
-	for _, width := range []int{10, 25, 40, 58, 79, 80, 100, 132} {
-		for _, h := range []int{3, 6, 12, 25, 60} {
+	for _, width := range []int{10, 25, 40, 58, 79, 80, 90, 100, 132, 160} {
+		for _, h := range []int{3, 6, 7, 8, 12, 25, 60} {
 			frame := m.frame(width, h)
 			if strings.ContainsAny(frame, "\r\n") || strings.Contains(frame, "\x1b[2J") {
 				t.Fatal("line wrap or escape injection")
@@ -51,15 +51,42 @@ func TestCountryFrame(t *testing.T) {
 
 func TestHelpLine(t *testing.T) {
 	m := testTUI()
-	if line := m.helpLine(140); !strings.Contains(line, "f в избранное  v фильтр") {
-		t.Fatalf("favorite actions: %q", line)
+	if lines := m.helpLines(160, 3); len(lines) != 1 || !strings.Contains(lines[0], "f в избранное  v фильтр") {
+		t.Fatalf("wide footer: %q", lines)
 	}
 	for w := 24; w <= 160; w++ {
 		for mode := 0; mode < 4; mode++ {
 			m.search, m.confirmInstall, m.pickRouting = mode == 1, mode == 2, mode == 3
-			line := m.helpLine(w)
-			if uniseg.StringWidth(line) > w || strings.Contains(line, "★") || !strings.Contains(line, "Enter") || mode == 0 && !strings.Contains(line, "  q") || mode != 0 && !strings.Contains(line, "Esc") {
-				t.Fatalf("width %d, mode %d: %q", w, mode, line)
+			for limit := 1; limit <= 3; limit++ {
+				lines := m.helpLines(w, limit)
+				text := strings.Join(lines, " ")
+				if len(lines) > limit || strings.Contains(text, "★") || !strings.Contains(text, "Enter") || mode == 0 && !strings.Contains(text, "q выход") || mode != 0 && !strings.Contains(text, "Esc") {
+					t.Fatalf("width %d, mode %d: %q", w, mode, lines)
+				}
+				for _, line := range lines {
+					if uniseg.StringWidth(line) > w {
+						t.Fatalf("width %d: %q", w, line)
+					}
+					for _, hint := range strings.Split(line, "  ") {
+						if len(strings.Fields(hint)) < 2 {
+							t.Fatalf("shortcut without label in %q", line)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestConnectedFooter(t *testing.T) {
+	m := testTUI()
+	m.connected = &bridge.Status{Mode: "tun", ServerID: m.servers[0].ID, SocksPort: 10808, HTTPPort: 10809}
+	m.routing = "Тестовый профиль"
+	for _, width := range []int{80, 90, 100, 120} {
+		frame := m.frame(width, 12)
+		for _, hint := range []string{"SOCKS5 10808", "Тестовый профиль", "↑↓ выбор", "Enter отключить", "p пинг", "/ поиск", "f в избранное", "v фильтр", "s по пингу", "t профиль", "a приложения", "r обновить", "q выход"} {
+			if strings.Count(frame, hint) != 1 {
+				t.Fatalf("width %d: missing or repeated %q", width, hint)
 			}
 		}
 	}
@@ -101,7 +128,11 @@ func TestLayouts(t *testing.T) {
 	vt := regexp.MustCompile("\\x1b\\[[0-9;]*[mKJ]")
 	row := regexp.MustCompile("\\x1b\\[[0-9]+;1H")
 	for _, width := range []int{25, 40, 58, 79, 100} {
-		for _, mode := range []int{0, 1, 2, 3} {
+		for _, mode := range []int{0, 1, 2, 3, 4} {
+			m.apps = nil
+			if mode == 4 {
+				m.apps = &appPicker{view: []string{"Длинное имя программы 👨‍👩‍👧‍👦.exe"}, query: "Поиск"}
+			}
 			m.search = mode == 1
 			m.confirmInstall = mode == 2
 			m.pickRouting = mode == 3

@@ -8,7 +8,7 @@ func scrollOffset(offset, cursor, count, rows int) int {
 }
 
 func (m *tuiModel) drawProfiles(draw func(string, string), w, rangeRows int) {
-	draw(muted, " ПРОФИЛЬ МАРШРУТИЗАЦИИ INCY")
+	draw(muted, m.tr(" ПРОФИЛЬ МАРШРУТИЗАЦИИ INCY", " INCY ROUTING PROFILE"))
 	n := len(m.routingList)
 	m.routingScroll = scrollOffset(m.routingScroll, m.routingPick, n, rangeRows)
 	for j := 0; j < rangeRows; j++ {
@@ -44,7 +44,7 @@ func (m *tuiModel) drawServers(draw func(string, string), w, rangeRows int) {
 	row := func(mark, star, index, name, proto, addr, lat string) string {
 		return mark + star + fmt.Sprintf("%*s  ", indexW, index) + fit(name, nameW) + fit(proto, protoW) + fit(addr, addrW) + fmt.Sprintf("%8s ", lat)
 	}
-	draw(muted, row(" ", " ", "#", "СЕРВЕР", "ПРОТОКОЛ", "АДРЕС", "ПИНГ"))
+	draw(muted, row(" ", " ", "#", m.tr("СЕРВЕР", "SERVER"), m.tr("ПРОТОКОЛ", "PROTOCOL"), m.tr("АДРЕС", "ADDRESS"), m.tr("ПИНГ", "PING")))
 	for j := 0; j < rangeRows; j++ {
 		rowIdx := m.scroll + j
 		if rowIdx >= count {
@@ -52,11 +52,11 @@ func (m *tuiModel) drawServers(draw func(string, string), w, rangeRows int) {
 			if count == 0 && j == 0 {
 				switch {
 				case len(m.servers) == 0:
-					msg = " В базе INCY нет серверов"
+					msg = m.tr(" В базе INCY нет серверов", " No servers in the INCY database")
 				case m.query != "":
-					msg = " Ничего не найдено · Esc в поиске сбрасывает фильтр"
+					msg = m.tr(" Ничего не найдено · Esc в поиске сбрасывает фильтр", " No matches · Esc in search clears the filter")
 				case m.onlyFav:
-					msg = " Нет избранных · f добавляет выделенный сервер"
+					msg = m.tr(" Нет избранных · f добавляет выделенный сервер", " No favorites · f adds the selected server")
 				}
 			}
 			draw(muted, msg)

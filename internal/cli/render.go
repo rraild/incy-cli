@@ -35,11 +35,17 @@ func (m *tuiModel) frame(width, height int) string {
 		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s%s%s", line, style, fit(s, w), reset)
 	}
 	if height < 6 || w < 24 {
-		draw(warning, " Увеличь окно · q выход")
+		draw(warning, m.tr(" Увеличь окно · q выход", " Enlarge window · q quit"))
+		return b.String() + "\x1b[J"
+	}
+	if m.apps != nil {
+		m.apps.draw(draw, w, height)
 		return b.String() + "\x1b[J"
 	}
 	draw(m.header(w))
-	rows := height - 5
+	// Reserve at least one server row even in a six-line terminal.
+	help := m.helpLines(w, min(3, height-5))
+	rows := height - 4 - len(help)
 	m.scroll = scrollOffset(m.scroll, m.idx, m.rows(), rows)
 	if m.pickRouting {
 		m.drawProfiles(draw, w, rows)
@@ -48,18 +54,20 @@ func (m *tuiModel) frame(width, height int) string {
 	}
 	draw(m.statusLine(w))
 	draw(m.profileLine(w))
-	draw(accent, m.helpLine(w))
+	for _, hints := range help {
+		draw(accent, hints)
+	}
 	// An absolute position per row and no trailing LF prevent scrolling.
 	return b.String() + "\x1b[J"
 }
 
 func (m *tuiModel) header(w int) (string, string) {
-	state, mode, color := "отключено", "PROXY", accent
+	state, mode, color := m.tr("отключено", "disconnected"), "PROXY", accent
 	if m.tun {
 		mode = "TUN"
 	}
 	if m.gui {
-		state = "активен в GUI"
+		state = m.tr("активен в GUI", "active in Desktop")
 		color = warning
 	}
 	if st := m.connected; st != nil {
@@ -67,14 +75,14 @@ func (m *tuiModel) header(w int) (string, string) {
 		state = "● " + displayServerName(st.ServerName)
 		color = green
 		if m.missingRoutes {
-			state = "нет маршрутов"
+			state = m.tr("нет маршрутов", "missing routes")
 			color = warning
 		}
 	}
 	count := m.rows()
 	right := fmt.Sprintf("%d/%d ", min(m.idx+1, count), count)
 	if m.filtered() {
-		right = fmt.Sprintf("%d/%d из %d ", min(m.idx+1, count), count, len(m.servers))
+		right = fmt.Sprintf(m.tr("%d/%d из %d ", "%d/%d of %d "), min(m.idx+1, count), count, len(m.servers))
 	}
 	if w >= 50 {
 		extra := ""
@@ -92,48 +100,48 @@ func (m *tuiModel) header(w int) (string, string) {
 }
 
 func (m *tuiModel) statusLine(w int) (string, string) {
-	msg, style := "Выбери сервер и нажми Enter", muted
+	msg, style := m.tr("Выбери сервер и нажми Enter", "Select a server and press Enter"), muted
 	switch {
 	case m.pickRouting:
 		if m.msg != "" {
 			msg, style = m.msg, warning
 		} else {
-			msg = " Выбери профиль маршрутизации · Enter применить"
+			msg = m.tr("Выбери профиль маршрутизации · Enter применить", "Select a routing profile · Enter to apply")
 		}
 	case m.search:
-		msg, style = " Поиск: "+clip(m.query, max(1, w-10))+"▏", accent
-		if hint := "   Enter применить · Esc сбросить"; uniseg.StringWidth(msg)+uniseg.StringWidth(hint) <= w {
+		msg, style = m.tr("Поиск: ", "Search: ")+clip(m.query, max(1, w-10))+"▏", accent
+		if hint := m.tr("   Enter применить · Esc сбросить", "   Enter apply · Esc clear"); uniseg.StringWidth(msg)+uniseg.StringWidth(hint) < w {
 			msg += hint
 		}
 	case m.confirmInstall:
-		msg, style = "Установить службу и сохранить копию профилей INCY?", warning
+		msg, style = m.tr("Установить службу и сохранить копию профилей INCY?", "Install the service and copy INCY profiles?"), warning
 		if m.serviceReady {
-			msg = "Обновить профили и геоданные службы из INCY?"
+			msg = m.tr("Обновить профили и геоданные службы из INCY?", "Refresh service profiles and geodata from INCY?")
 		}
 	case m.busy != "":
 		msg, style = m.busy, warning
 	case m.msg != "":
 		msg, style = m.msg, warning
 	case m.gui && m.connected == nil:
-		msg, style = "Сначала отключи VPN в приложении INCY", warning
+		msg, style = m.tr("Сначала отключи VPN в приложении INCY", "Disconnect the VPN in INCY Desktop first"), warning
 	case m.probing > 0:
-		msg = fmt.Sprintf("Проверка задержки · %d/%d", min(m.probing, len(m.servers)), len(m.servers))
+		msg = fmt.Sprintf(m.tr("Проверка задержки · %d/%d", "Checking latency · %d/%d"), min(m.probing, len(m.servers)), len(m.servers))
 	case m.missingRoutes:
-		msg, style = "Маршруты TUN потеряны. Переподключись", warning
+		msg, style = m.tr("Маршруты TUN потеряны. Переподключись", "TUN routes lost. Reconnect."), warning
 	case m.connected != nil:
 		var parts []string
 		if m.speedOK {
 			parts = append(parts, "↓ "+formatRate(m.speedIn)+"  ↑ "+formatRate(m.speedOut))
 		}
 		if d, ok := connectedDuration(m.connected.StartedAt, m.currentTime()); ok {
-			parts = append(parts, "подключено "+formatDuration(d))
+			parts = append(parts, m.tr("подключено ", "connected ")+formatDuration(d))
 		}
 		parts = append(parts, fmt.Sprintf("SOCKS5 %d  HTTP %d", m.connected.SocksPort, m.connected.HTTPPort))
 		msg = strings.Join(parts, " · ")
 	case m.tun && m.serviceReady:
-		msg = "TUN для всей системы · служба IncyCliTunnel"
+		msg = m.tr("TUN для всей системы · служба IncyCliTunnel", "System-wide TUN · IncyCliTunnel service")
 	case m.tun:
-		msg = "TUN · i — установить службу для подключения без повторного UAC"
+		msg = m.tr("TUN · i — установить службу для подключения без повторного UAC", "TUN · i to install the service and avoid repeated UAC prompts")
 	}
 	return style, " " + msg
 }
@@ -141,7 +149,10 @@ func (m *tuiModel) statusLine(w int) (string, string) {
 func (m *tuiModel) profileLine(w int) (string, string) {
 	routeLine := ""
 	if m.routing != "" {
-		routeLine = " Профиль INCY · " + m.routing
+		routeLine = m.tr(" Профиль INCY · ", " INCY profile · ") + m.routing
+		if m.routingErr {
+			routeLine = m.tr(" Ошибка профиля INCY", " INCY profile error")
+		}
 	}
 	quota, quotaWarn := m.quotaInfo()
 	if quota != "" {
@@ -161,65 +172,80 @@ func (m *tuiModel) profileLine(w int) (string, string) {
 	return muted, strings.Repeat("─", w)
 }
 
-// helpLine builds the key hints, shortening them until they fit the width.
-func (m *tuiModel) helpLine(w int) string {
+// Keep each shortcut together with its label when the footer wraps.
+func (m *tuiModel) helpLines(w, maxRows int) []string {
 	if w < 43 && (m.confirmInstall || m.pickRouting || m.search) {
-		return " Enter OK  Esc отмена"
+		return []string{m.tr(" Enter OK  Esc отмена", " Enter OK  Esc cancel")}
 	}
 	if m.confirmInstall {
 		if m.serviceReady {
-			return " Enter обновить   Esc отмена"
+			return []string{m.tr(" Enter обновить   Esc отмена", " Enter refresh   Esc cancel")}
 		}
-		return " Enter установить   Esc отмена"
+		return []string{m.tr(" Enter установить   Esc отмена", " Enter install   Esc cancel")}
 	}
 	if m.pickRouting {
-		return " Enter выбрать   Esc отмена   ↑↓ выбор"
+		return []string{m.tr(" Enter выбрать   Esc отмена   ↑↓ выбор", " Enter select   Esc cancel   ↑↓ move")}
 	}
 	if m.search {
-		return " Enter применить   Esc сбросить   ↑↓ выбор"
+		return []string{m.tr(" Enter применить   Esc сбросить   ↑↓ выбор", " Enter apply   Esc clear   ↑↓ move")}
 	}
-	action := "подключить"
+	action := m.tr("подключить", "connect")
 	if m.connected != nil {
-		action = "отключить"
+		action = m.tr("отключить", "disconnect")
 		if fi, ok := m.selected(); ok && m.servers[fi].ID != m.connected.ServerID {
-			action = "сменить сервер"
+			action = m.tr("сменить сервер", "switch server")
 		}
 	}
 	install := ""
 	if m.canManageService() {
 		if m.serviceReady {
-			install = "i профили"
+			install = m.tr("i профили", "i profiles")
 		} else if m.canInstall() {
-			install = "i служба"
+			install = m.tr("i служба", "i service")
 		}
 	}
-	fav, only, sort := "f в избранное", "v фильтр", "s сорт"
+	fav, only, sort := m.tr("f в избранное", "f favorite"), m.tr("v фильтр", "v favorites"), m.tr("s по пингу", "s by ping")
 	if fi, ok := m.selected(); ok && m.fav[m.servers[fi].ID] {
-		fav = "f убрать"
+		fav = m.tr("f убрать", "f unfavorite")
 	}
 	if m.onlyFav {
-		only = "v все"
+		only = m.tr("v все", "v all")
 	}
 	if m.sortPing {
-		sort = "s порядок"
+		sort = m.tr("s порядок", "s original")
 	}
-	sets := [][]string{
-		{"↑↓ выбор", "Enter " + action, "p пинг", "/ поиск", fav, only, sort, "t профиль", install, "r обновить", "q выход"},
-		{"↑↓", "Enter " + action, "p", "/ поиск", "f избр.", only, "s", "t", install, "r", "q выход"},
-		{"↑↓", "Enter " + action, "p", "/", "f", "v", "s", "t", install, "r", "q"},
-		{"↑↓", "Enter", "p", "/", "f", "v", "s", "t", install, "q"},
+	move, ping, search := m.tr("↑↓ выбор", "↑↓ move"), m.tr("p пинг", "p ping"), m.tr("/ поиск", "/ search")
+	refresh, quit := m.tr("r обновить", "r refresh"), m.tr("q выход", "q quit")
+	profile, apps := m.tr("t профиль", "t profile"), m.tr("a приложения", "a apps")
+	main := " " + strings.Join([]string{move, "Enter " + action, ping, search, refresh, quit, "l RU/EN"}, "  ")
+	options := " " + strings.Join([]string{fav, only, sort, profile, apps}, "  ")
+	if install != "" {
+		options += "  " + install
 	}
-	for _, parts := range sets {
-		var kept []string
-		for _, p := range parts {
-			if p != "" {
-				kept = append(kept, p)
-			}
+	if line := main + " " + options; uniseg.StringWidth(line) <= w {
+		return []string{line}
+	}
+	if maxRows >= 2 && uniseg.StringWidth(main) <= w && uniseg.StringWidth(options) <= w {
+		return []string{main, options}
+	}
+
+	// On small screens keep Enter and quit visible first. Only omit complete
+	// hints when there is no space left for another row.
+	first := " Enter " + action + "  " + quit
+	if uniseg.StringWidth(first) > w {
+		first = " Enter OK  " + quit
+	}
+	lines := []string{first}
+	for _, hint := range []string{apps, "l RU/EN", install, search, ping, move, refresh, profile, fav, only, sort} {
+		if hint == "" {
+			continue
 		}
-		line := " " + strings.Join(kept, "  ")
-		if uniseg.StringWidth(line) <= w {
-			return line
+		last := len(lines) - 1
+		if line := lines[last] + "  " + hint; uniseg.StringWidth(line) <= w {
+			lines[last] = line
+		} else if len(lines) < maxRows {
+			lines = append(lines, " "+hint)
 		}
 	}
-	return " ↑↓  Enter  /  f  v  q"
+	return lines
 }

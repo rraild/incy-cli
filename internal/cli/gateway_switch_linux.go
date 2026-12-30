@@ -103,13 +103,14 @@ func importGateway(r io.Reader) error {
 }
 
 type gatewayMenu struct {
+	language
 	list                    []gatewayProfile
 	current, cursor, scroll int
 	notice                  string
 }
 
 func readGatewayMenu() (gatewayMenu, error) {
-	var m gatewayMenu
+	m := gatewayMenu{language: loadLanguage(tuiStorePath())}
 	data, err := privateGatewayData(filepath.Join(gatewayDir(), "server.json"), catalogLimit)
 	if err != nil {
 		return m, err
