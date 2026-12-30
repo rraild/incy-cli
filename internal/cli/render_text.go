@@ -1,14 +1,20 @@
 package cli
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/rivo/uniseg"
 )
 
+var terminalCSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
 // Treat names and native errors as plain text, never terminal commands.
 func plainText(s string) string {
+	if strings.Contains(s, "\x1b[") {
+		s = terminalCSI.ReplaceAllString(s, "")
+	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

@@ -39,7 +39,7 @@ func cmdOn(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	fmt.Printf("connected: %s (%s)\n", st.ServerName, st.Mode)
+	fmt.Printf("connected: %s (%s)\n", displayServerName(st.ServerName), st.Mode)
 	fmt.Printf("  socks5:  127.0.0.1:%d\n  http:    127.0.0.1:%d\n", st.SocksPort, st.HTTPPort)
 	fmt.Printf("  core:    %s (pid %d)\n", st.CoreVersion, st.PID)
 	fmt.Println("  check:   incy-cli status --ip")

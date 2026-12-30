@@ -138,6 +138,8 @@ Usage:
   incy-cli --version          show the installed client version
   incy-cli update [--install|--rollback]
                               check GitHub Releases, verify SHA-256 and update this binary
+  TUI checks daily at launch and installs newer stable releases in the background.
+  Set INCY_CLI_AUTO_UPDATE=0 to disable automatic checks and installation.
   incy-cli doctor             check installation and runtime
 
 Match a server by id prefix, name or substring.

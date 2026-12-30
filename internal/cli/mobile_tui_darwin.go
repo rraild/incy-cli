@@ -109,7 +109,7 @@ func (m *mobileView) frame(width, height int) string {
 	}
 	action := "подключить VPN"
 	if s, ok := m.serverRow(); ok {
-		action = "подключить · " + s.Name
+		action = "подключить · " + displayServerName(s.Name)
 	} else if m.row > 0 {
 		action = "запустить команду"
 	} else if m.vpn.state == "Connected" {
@@ -182,7 +182,7 @@ func (m *mobileView) handle(run mobileRunner, ev tuiEvent) bool {
 			if err != nil {
 				m.message = err.Error()
 			} else {
-				m.message = "Подключено · " + s.Name
+				m.message = "Подключено · " + displayServerName(s.Name)
 			}
 			return false
 		}
@@ -205,6 +205,7 @@ func (run mobileRunner) tui() (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	defer startAutoUpdate()()
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
@@ -226,7 +227,7 @@ func (run mobileRunner) tui() (int, error) {
 					continue
 				}
 				if s, ok := m.serverRow(); ok && ev.key == keyEnter {
-					m.message = "Подключение · " + s.Name
+					m.message = "Подключение · " + displayServerName(s.Name)
 					fmt.Print(m.frame(w, h))
 				}
 				if m.handle(run, ev) {

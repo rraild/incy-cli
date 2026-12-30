@@ -53,7 +53,7 @@ func gatewayStatus(socket string, showIP bool) (string, error) {
 		return "", err
 	}
 	p := m.list[m.current]
-	fmt.Printf("INCY gateway · %s · %s\n  SOCKS5 · Unix: %s\n  %s: %s\n", p.Name, p.protocol(), gatewayMark(h.socket), gatewayLoopback, gatewayMark(h.relay))
+	fmt.Printf("INCY gateway · %s · %s\n  SOCKS5 · Unix: %s\n  %s: %s\n", displayServerName(p.Name), p.protocol(), gatewayMark(h.socket), gatewayLoopback, gatewayMark(h.relay))
 	if showIP && (!h.socket || !h.relay) {
 		return "", errors.New("gateway or local relay unavailable; cannot check public IP")
 	}
@@ -92,7 +92,7 @@ func (m gatewayMenu) label(i int) string {
 	if len(p.Members) > 1 {
 		proto = fmt.Sprintf("auto ×%d", len(p.Members))
 	}
-	return fmt.Sprintf(" %s %2d  %-9s %s", mark, i+1, proto, p.Name)
+	return fmt.Sprintf(" %s %2d  %-9s %s", mark, i+1, proto, displayServerName(p.Name))
 }
 
 func (m *gatewayMenu) frame(h gatewayHealth, w, height int) string {
@@ -152,6 +152,7 @@ func gatewayTUI(socket string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	defer startAutoUpdate()()
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
@@ -170,7 +171,7 @@ func gatewayTUI(socket string) (int, error) {
 				m.notice = err.Error()
 			} else {
 				m.current = m.cursor
-				m.notice = "Подключено: " + m.list[m.current].Name
+				m.notice = "Подключено: " + displayServerName(m.list[m.current].Name)
 			}
 			h = probeGateway(socket)
 		case <-tick.C:

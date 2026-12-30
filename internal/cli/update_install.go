@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // parseChecksums reads sha256sum-style lines ("HEX  filename" or
@@ -31,8 +33,8 @@ func parseChecksums(data []byte) map[string]string {
 	return out
 }
 
-func downloadSmall(client *http.Client, url string, limit int64) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func downloadSmall(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +59,24 @@ func downloadSmall(client *http.Client, url string, limit int64) ([]byte, error)
 
 func backupPath(exe string) string { return exe + ".old" }
 
+func lockUpdate(exe string) (func(), error) {
+	lockPath := exe + ".update.lock"
+	// Recover from an abruptly terminated process. Even three consecutive HTTP
+	// timeouts are shorter than this lease.
+	if st, err := os.Lstat(lockPath); err == nil && st.Mode().IsRegular() && time.Since(st.ModTime()) > 15*time.Minute {
+		_ = os.Remove(lockPath)
+	}
+	f, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if os.IsExist(err) {
+			return nil, errors.New("обновление уже выполняется")
+		}
+		return nil, fmt.Errorf("создать блокировку обновления: %w", err)
+	}
+	_ = f.Close()
+	return func() { _ = os.Remove(lockPath) }, nil
+}
+
 // swapExecutable replaces target with replacement and keeps the previous
 // binary as target.old. Renaming the running EXE is allowed on Windows and
 // Unix; the running process keeps its old image until it restarts.
@@ -80,7 +100,7 @@ func swapExecutable(target, replacement string) error {
 
 // installRelease downloads the platform binary into the target directory, verifies
 // its SHA-256 against SHA256SUMS.txt, and swaps it in with a backup.
-func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
+func installRelease(ctx context.Context, client *http.Client, rel *releaseInfo, exe string) error {
 	exeAsset, ok := rel.asset(releaseExeAsset)
 	if !ok || exeAsset.URL == "" {
 		return fmt.Errorf("в релизе %s нет %s", rel.Tag, releaseExeAsset)
@@ -89,7 +109,7 @@ func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
 	if !ok || sumAsset.URL == "" {
 		return fmt.Errorf("в релизе %s нет %s", rel.Tag, releaseSumAsset)
 	}
-	sums, err := downloadSmall(client, sumAsset.URL, 1<<20)
+	sums, err := downloadSmall(ctx, client, sumAsset.URL, 1<<20)
 	if err != nil {
 		return fmt.Errorf("скачать %s: %w", releaseSumAsset, err)
 	}
@@ -97,7 +117,7 @@ func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
 	if want == "" {
 		return fmt.Errorf("в %s нет суммы для %s", releaseSumAsset, releaseExeAsset)
 	}
-	req, err := http.NewRequest(http.MethodGet, exeAsset.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exeAsset.URL, nil)
 	if err != nil {
 		return err
 	}
@@ -149,6 +169,9 @@ func installRelease(client *http.Client, rel *releaseInfo, exe string) error {
 		mode = info.Mode().Perm()
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := swapExecutable(exe, tmpName); err != nil {

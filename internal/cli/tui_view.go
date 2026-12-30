@@ -147,10 +147,10 @@ func (m *tuiModel) toggleFavorite() {
 	}
 	if m.fav[s.ID] {
 		delete(m.fav, s.ID)
-		m.msg = "Убрано из избранного · " + s.Name
+		m.msg = "Убрано из избранного · " + displayServerName(s.Name)
 	} else {
 		m.fav[s.ID] = true
-		m.msg = "В избранном · " + s.Name
+		m.msg = "В избранном · " + displayServerName(s.Name)
 	}
 	if err := saveFavorites(m.favPath, m.fav); err != nil {
 		m.msg = "Избранное: " + err.Error()

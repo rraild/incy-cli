@@ -75,6 +75,7 @@ func cmdTUI(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	defer startAutoUpdate()()
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l\x1b[2J")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")

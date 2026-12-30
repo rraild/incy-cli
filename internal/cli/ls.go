@@ -77,7 +77,7 @@ func cmdLS(args []string) (int, error) {
 			lat = fmt.Sprintf("%dms", s.Latency)
 		}
 		fmt.Fprintf(w, " %2d %s\t%s\t%s:%d\t%s\t%s\n",
-			i+1, s.Name, s.Protocol, s.Address, s.Port, lat, strings.Join(marks, ", "))
+			i+1, displayServerName(s.Name), s.Protocol, s.Address, s.Port, lat, strings.Join(marks, ", "))
 	}
 	w.Flush()
 	return 0, nil
@@ -108,7 +108,7 @@ func cmdUse(args []string) (int, error) {
 	if err := p.SetString("selectedServerId", srv.ID); err != nil {
 		return 1, err
 	}
-	fmt.Printf("selected: %s (%s, %s:%d)\n", srv.Name, srv.Protocol, srv.Address, srv.Port)
+	fmt.Printf("selected: %s (%s, %s:%d)\n", displayServerName(srv.Name), srv.Protocol, srv.Address, srv.Port)
 	fmt.Printf("          id %s\n", srv.ID)
 	fmt.Println("the INCY app now connects to this server; `incy on` uses it by default.")
 	_ = cands

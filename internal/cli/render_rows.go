@@ -85,6 +85,6 @@ func (m *tuiModel) drawServers(draw func(string, string), w, rangeRows int) {
 		} else if ms > 0 && ms < 10000 {
 			lat = fmt.Sprintf("%d ms", ms)
 		}
-		draw(style, row(mark, star, fmt.Sprint(rowIdx+1), srv.Name, srv.Protocol, fmt.Sprintf("%s:%d", srv.Address, srv.Port), lat))
+		draw(style, row(mark, star, fmt.Sprint(rowIdx+1), displayServerName(srv.Name), srv.Protocol, fmt.Sprintf("%s:%d", srv.Address, srv.Port), lat))
 	}
 }

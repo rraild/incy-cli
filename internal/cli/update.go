@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -41,16 +42,24 @@ const (
 // runUpdate performs one update action. It is separated from cmdUpdate so
 // tests can use a fake release server and a temporary executable path.
 func runUpdate(mode updateMode, current, exe, apiBase string, client *http.Client, out io.Writer) (bool, error) {
+	ctx := context.Background()
 	if out == nil {
 		out = io.Discard
 	}
 	if client == nil {
 		client = updateClient
 	}
+	if mode != updateCheck && exe != "" {
+		unlock, err := lockUpdate(exe)
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+	}
 	if mode == updateRollback {
 		return rollbackUpdate(exe, out)
 	}
-	rel, err := fetchLatestRelease(client, apiBase, updateRepo)
+	rel, err := fetchLatestRelease(ctx, client, apiBase, updateRepo)
 	if err != nil {
 		return false, err
 	}
@@ -116,7 +125,7 @@ func runUpdate(mode updateMode, current, exe, apiBase string, client *http.Clien
 		}
 	}
 	fmt.Fprintf(out, "Скачиваю %s…\n", releaseExeAsset)
-	if err := installRelease(client, rel, exe); err != nil {
+	if err := installRelease(ctx, client, rel, exe); err != nil {
 		return false, err
 	}
 	fmt.Fprintf(out, "Обновлено: %s → %s\nФайл: %s\nРезервная копия: %s (откат: incy-cli update --rollback)\nПерезапусти incy-cli, чтобы использовать новую версию.\n", current, latest, exe, backupPath(exe))

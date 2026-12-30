@@ -37,7 +37,7 @@ func cmdPing(args []string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		fmt.Printf("%s  %dms (via service)\n", st.ServerName, ms)
+		fmt.Printf("%s  %dms (via service)\n", displayServerName(st.ServerName), ms)
 		return 0, nil
 	}
 	if st != nil {
@@ -59,9 +59,9 @@ func cmdPing(args []string) (int, error) {
 		// query for a different server still measures the tunnel's.
 		note := ""
 		if st.ServerName != "" && st.ServerName != srv.Name {
-			note = fmt.Sprintf("  (via tunnel: %s)", st.ServerName)
+			note = fmt.Sprintf("  (via tunnel: %s)", displayServerName(st.ServerName))
 		}
-		fmt.Printf("%s  %dms%s\n", srv.Name, int64(ms), note)
+		fmt.Printf("%s  %dms%s\n", displayServerName(srv.Name), int64(ms), note)
 		return 0, nil
 	}
 
@@ -85,8 +85,8 @@ func cmdPing(args []string) (int, error) {
 	// fail with WSAEADDRINUSE and report a flat 10000ms.
 	ms, err := core.PingConfig(bridge.StripInbounds(srv.FullConfig), *timeout, testURL)
 	if err != nil {
-		return 1, fmt.Errorf("ping %s: %w", srv.Name, err)
+		return 1, fmt.Errorf("ping %s: %w", displayServerName(srv.Name), err)
 	}
-	fmt.Printf("%s  %dms\n", srv.Name, ms)
+	fmt.Printf("%s  %dms\n", displayServerName(srv.Name), ms)
 	return 0, nil
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/rivo/uniseg"
+	"incy-cli/internal/bridge"
 	"incy-cli/internal/incydb"
 )
 
@@ -31,6 +32,34 @@ func TestFrames(t *testing.T) {
 			}
 			if width >= 25 && h >= 6 && (strings.Count(frame, "Enter") != 1 || !strings.Contains(frame, "43/43") || !strings.Contains(frame, selected)) {
 				t.Fatal("missing cursor or repeated footer")
+			}
+		}
+	}
+}
+
+func TestCountryFrame(t *testing.T) {
+	m := testTUI()
+	m.connected = &bridge.Status{Mode: "tun", ServerName: m.servers[0].Name, ServerID: m.servers[0].ID}
+	frame := m.frame(130, 15)
+	if strings.Count(frame, "DE Германия VLESS") != 2 || countryFlag.MatchString(frame) || strings.Contains(frame, "\x1b[41m") {
+		t.Fatal("expected two plain country codes in the header and selected row")
+	}
+	if m.servers[0].Name != "🇩🇪 Германия VLESS" || m.connected.ServerName != m.servers[0].Name {
+		t.Fatal("rendering changed the original name")
+	}
+}
+
+func TestHelpLine(t *testing.T) {
+	m := testTUI()
+	if line := m.helpLine(140); !strings.Contains(line, "f в избранное  v фильтр") {
+		t.Fatalf("favorite actions: %q", line)
+	}
+	for w := 24; w <= 160; w++ {
+		for mode := 0; mode < 4; mode++ {
+			m.search, m.confirmInstall, m.pickRouting = mode == 1, mode == 2, mode == 3
+			line := m.helpLine(w)
+			if uniseg.StringWidth(line) > w || strings.Contains(line, "★") || !strings.Contains(line, "Enter") || mode == 0 && !strings.Contains(line, "  q") || mode != 0 && !strings.Contains(line, "Esc") {
+				t.Fatalf("width %d, mode %d: %q", w, mode, line)
 			}
 		}
 	}

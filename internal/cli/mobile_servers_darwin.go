@@ -109,10 +109,12 @@ func (s mobileServer) line(index, width int) string {
 		lat = fmt.Sprintf("%d ms", s.Latency)
 	}
 	prefix := fmt.Sprintf("%s %2d  ", mark, index+1)
+	name := displayServerName(s.Name)
 	if width < 42 {
-		return prefix + s.Name
+		return prefix + name
 	}
-	return prefix + fit(s.Name, width-len(prefix)-22) + "  " + fit(s.Protocol, 12) + " " + fit(lat, 7)
+	nameW := max(1, width-len(prefix)-22)
+	return prefix + fit(name, nameW) + "  " + fit(s.Protocol, 12) + " " + fit(lat, 7)
 }
 
 func printMobileServers(asJSON bool) (int, error) {

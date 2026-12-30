@@ -64,7 +64,7 @@ func (m *tuiModel) header(w int) (string, string) {
 	}
 	if st := m.connected; st != nil {
 		mode = strings.ToUpper(st.Mode)
-		state = "● " + st.ServerName
+		state = "● " + displayServerName(st.ServerName)
 		color = green
 		if m.missingRoutes {
 			state = "нет маршрутов"
@@ -163,6 +163,9 @@ func (m *tuiModel) profileLine(w int) (string, string) {
 
 // helpLine builds the key hints, shortening them until they fit the width.
 func (m *tuiModel) helpLine(w int) string {
+	if w < 43 && (m.confirmInstall || m.pickRouting || m.search) {
+		return " Enter OK  Esc отмена"
+	}
 	if m.confirmInstall {
 		if m.serviceReady {
 			return " Enter обновить   Esc отмена"
@@ -190,7 +193,10 @@ func (m *tuiModel) helpLine(w int) string {
 			install = "i служба"
 		}
 	}
-	only, sort := "v ★фильтр", "s сорт"
+	fav, only, sort := "f в избранное", "v фильтр", "s сорт"
+	if fi, ok := m.selected(); ok && m.fav[m.servers[fi].ID] {
+		fav = "f убрать"
+	}
 	if m.onlyFav {
 		only = "v все"
 	}
@@ -198,7 +204,8 @@ func (m *tuiModel) helpLine(w int) string {
 		sort = "s порядок"
 	}
 	sets := [][]string{
-		{"↑↓ выбор", "Enter " + action, "p пинг", "/ поиск", "f ★", only, sort, "t профиль", install, "r обновить", "q выход"},
+		{"↑↓ выбор", "Enter " + action, "p пинг", "/ поиск", fav, only, sort, "t профиль", install, "r обновить", "q выход"},
+		{"↑↓", "Enter " + action, "p", "/ поиск", "f избр.", only, "s", "t", install, "r", "q выход"},
 		{"↑↓", "Enter " + action, "p", "/", "f", "v", "s", "t", install, "r", "q"},
 		{"↑↓", "Enter", "p", "/", "f", "v", "s", "t", install, "q"},
 	}
@@ -214,5 +221,5 @@ func (m *tuiModel) helpLine(w int) string {
 			return line
 		}
 	}
-	return " ↑↓ Enter / f v s t p q"
+	return " ↑↓  Enter  /  f  v  q"
 }

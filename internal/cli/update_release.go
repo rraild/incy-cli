@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,12 +38,12 @@ func (r *releaseInfo) asset(name string) (releaseAsset, bool) {
 
 // fetchLatestRelease asks GitHub for the latest published release. Drafts and
 // prereleases are not returned by this endpoint.
-func fetchLatestRelease(client *http.Client, apiBase, repo string) (*releaseInfo, error) {
+func fetchLatestRelease(ctx context.Context, client *http.Client, apiBase, repo string) (*releaseInfo, error) {
 	if client == nil {
 		client = updateClient
 	}
 	endpoint := strings.TrimRight(apiBase, "/") + "/repos/" + repo + "/releases/latest"
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +75,9 @@ func fetchLatestRelease(client *http.Client, apiBase, repo string) (*releaseInfo
 		return nil, fmt.Errorf("GitHub Releases: %w", err)
 	}
 	rel.Tag = strings.TrimSpace(rel.Tag)
+	if rel.Draft || rel.Prerelease {
+		return nil, errors.New("GitHub Releases: expected a stable release")
+	}
 	if rel.Tag == "" {
 		return nil, errors.New("GitHub Releases: empty release tag")
 	}

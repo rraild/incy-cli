@@ -52,7 +52,7 @@ func matchServer(servers []incydb.Server, query string) (*incydb.Server, []incyd
 func formatCandidates(candidates []incydb.Server) string {
 	var b strings.Builder
 	for _, c := range candidates {
-		fmt.Fprintf(&b, "  %s  (%s, %s:%d)\n", c.Name, c.Protocol, c.Address, c.Port)
+		fmt.Fprintf(&b, "  %s  (%s, %s:%d)\n", displayServerName(c.Name), c.Protocol, c.Address, c.Port)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

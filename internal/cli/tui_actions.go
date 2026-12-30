@@ -60,7 +60,7 @@ func (m *tuiModel) toggleConnect() {
 		return
 	}
 	srv := m.servers[cur]
-	m.busy = "Подключение · " + srv.Name
+	m.busy = "Подключение · " + displayServerName(srv.Name)
 	m.render()
 	_, err := connect(bridge.SpawnOpts{TUN: m.tun, ServerID: srv.ID, ProfileKey: bridge.ProfileKey(srv.ID, srv.FullConfig), TestURL: m.testURL, LogLevel: "warning"})
 	m.busy = ""

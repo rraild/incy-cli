@@ -23,7 +23,7 @@ func cmdStatus(args []string) (int, error) {
 		if st.Service {
 			backend = "Windows service"
 		}
-		fmt.Printf("tunnel:   incy-cli %s\n  server:   %s\n  mode:     %s\n", backend, st.ServerName, st.Mode)
+		fmt.Printf("tunnel:   incy-cli %s\n  server:   %s\n  mode:     %s\n", backend, displayServerName(st.ServerName), st.Mode)
 		if st.Mode == "tun" {
 			if !bridge.TUNReady() {
 				return 1, fmt.Errorf("TUN adapter or routes missing; disconnect and reconnect")
