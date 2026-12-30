@@ -163,11 +163,14 @@ func TestSampleSpeed(t *testing.T) {
 	if !m.sampleSpeed() || m.speedIn != 2048 || m.speedOut != 512 {
 		t.Fatalf("second sample: in=%v out=%v", m.speedIn, m.speedOut)
 	}
+	if m.rxHistory[19] != 2048 || m.txHistory[19] != 512 {
+		t.Fatal("graphs did not receive both rates")
+	}
 	// Counter reset (adapter recreated) zeroes the rate instead of underflowing.
 	now = now.Add(time.Second)
 	rx, tx = 100, 50
 	m.sampleSpeed()
-	if m.speedIn != 0 || m.speedOut != 0 {
+	if m.speedIn != 0 || m.speedOut != 0 || m.rxHistory != (rateSeries{}) || m.txHistory != (rateSeries{}) {
 		t.Fatalf("reset sample: in=%v out=%v", m.speedIn, m.speedOut)
 	}
 	// No adapter: timer still ticks, speed hidden.
@@ -179,5 +182,27 @@ func TestSampleSpeed(t *testing.T) {
 	m.connected.Mode = "proxy"
 	if !m.sampleSpeed() || m.speedOK {
 		t.Fatal("proxy mode should hide speed")
+	}
+}
+
+func TestRateHistory(t *testing.T) {
+	m := testTUI()
+	st := bridge.Status{ServerID: "de-1", Mode: "tun", PID: 123}
+	m.updateConnection(&st)
+	for i := 1; i <= 21; i++ {
+		m.rxHistory.push(float64(i))
+		m.txHistory.push(float64(21 - i))
+	}
+	m.prevBytes, m.speedOK = true, true
+	fresh := st
+	if m.updateConnection(&fresh) || m.rxHistory[0] != 2 || m.rxHistory[19] != 21 || m.txHistory.graph(2) != "█·" {
+		t.Fatal("history should keep the last 20 samples across status reads")
+	}
+	for _, next := range []*bridge.Status{{ServerID: "pl-1", Mode: "tun", PID: 123}, {ServerID: "pl-1", Mode: "tun", PID: 456}, nil} {
+		m.rxHistory.push(1)
+		m.txHistory.push(1)
+		if !m.updateConnection(next) || m.prevBytes || m.speedOK || m.rxHistory != (rateSeries{}) || m.txHistory != (rateSeries{}) {
+			t.Fatal("rates carried over into another session")
+		}
 	}
 }

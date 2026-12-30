@@ -59,7 +59,7 @@ func TestRoutingPicker(t *testing.T) {
 		t.Fatalf("cursor should start on the current profile: %d", m.routingPick)
 	}
 	f := m.frame(100, 20)
-	for _, want := range []string{"ПРОФИЛЬ МАРШРУТИЗАЦИИ", "Альфа VPN", "Бета VPN", "✓", "Enter выбрать"} {
+	for _, want := range []string{"Профиль маршрутизации INCY", "Альфа VPN", "Бета VPN", "✓", "Enter выбрать"} {
 		if !strings.Contains(f, want) {
 			t.Fatalf("picker frame missing %q", want)
 		}

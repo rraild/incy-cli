@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"incy-cli/internal/paths"
@@ -96,52 +95,51 @@ func (m gatewayMenu) label(i int) string {
 }
 
 func (m *gatewayMenu) frame(h gatewayHealth, w, height int) string {
-	var b strings.Builder
-	row := 0
-	line := func(style, text string) {
-		if row >= height {
-			return
-		}
-		row++
-		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s%s%s", row, style, fit(text, w-1), reset)
-	}
+	var out uiRows
 	if w < 24 || height < 6 {
-		line(warning, m.tr(" INCY · q выход", " INCY · q quit"))
+		out.draw(warning, m.tr(" INCY · q выход", " INCY · q quit"))
 	} else {
-		line(accent, fmt.Sprintf(m.tr(" INCY gateway · %d/%d · * выбран", " INCY gateway · %d/%d · * selected"), m.cursor+1, len(m.list)))
+		out = append(out, uiLine{{accent, " INCY gateway  "}, {muted, fmt.Sprintf(m.tr("%d/%d · * выбран", "%d/%d · * selected"), min(m.cursor+1, len(m.list)), len(m.list))}})
 		status := func(label string, ok bool) {
 			style := warning
 			if ok {
 				style = green
 			}
-			line(style, " "+label+": "+m.gatewayMark(ok))
+			out.draw(style, " "+label+": "+m.gatewayMark(ok))
 		}
 		status(m.tr("Шлюз SOCKS5", "SOCKS5 gateway"), h.socket)
 		status(gatewayLoopback, h.relay)
 		rows := height - 5
 		m.scroll = scrollOffset(m.scroll, m.cursor, len(m.list), rows)
-		for i := m.scroll; i < min(m.scroll+rows, len(m.list)); i++ {
-			style := ""
+		for i := m.scroll; i < m.scroll+rows; i++ {
+			if i >= len(m.list) {
+				out = append(out, nil)
+				continue
+			}
+			style, cursor := body, " "
 			if i == m.current {
 				style = green
 			}
 			if i == m.cursor {
-				style = selected
+				style, cursor = selected, "›"
 			}
-			line(style, m.label(i))
+			out.draw(style, cursor+m.label(i))
 		}
 		if m.notice != "" {
-			line(warning, " "+m.notice)
+			out.draw(warning, " "+m.notice)
 		} else {
-			line(muted, m.tr(" Смена сервера прервёт текущие соединения приложений", " Switching servers interrupts active connections"))
+			out.draw(muted, m.tr(" Смена сервера прервёт текущие соединения приложений", " Switching servers interrupts active connections"))
 		}
-		hint := m.tr(" ↑↓ выбор · Enter подключить · r обновить · q/Esc выход · l RU/EN", " ↑↓ move · Enter connect · r refresh · q/Esc quit · l RU/EN")
+		hint := m.tr(" ↑↓ выбор  Enter подключить  r обновить  q/Esc выход  l RU/EN", " ↑↓ move  Enter connect  r refresh  q/Esc quit  l RU/EN")
 		if w < 67 {
-			hint = m.tr(" q выход  l RU/EN  ↑↓", " q quit  l RU/EN  ↑↓")
+			hint = m.tr(" Enter OK  q выход", " Enter OK  q quit")
+			if w >= 38 {
+				hint += "  l RU/EN  ↑↓"
+			}
 		}
-		line(accent, hint)
+		out = append(out, keyHints(hint, w-1))
 	}
-	return b.String() + "\x1b[J"
+	return out.frame(max(1, w-1), height)
 }
 
 func gatewayTUI(socket string) (int, error) {

@@ -152,3 +152,89 @@ func TestLayouts(t *testing.T) {
 	m.search = false
 	m.pickRouting = false
 }
+
+func TestServerWindow(t *testing.T) {
+	m := testTUI()
+	m.fav = map[string]bool{"pl-1": true, "pl-2": true}
+	m.selectByID("pl-2")
+	typeText(m, "/поль\rvs")
+	st := &bridge.Status{Mode: "tun", ServerID: "pl-2", ServerName: m.servers[2].Name}
+	m.updateConnection(st)
+	m.speedOK = true
+	m.rxHistory.push(123)
+	for _, key := range "dвDВ" {
+		if normalKey(key) != keyIgnore {
+			t.Fatalf("unexpected shortcut %c", key)
+		}
+	}
+	m.frame(36, 16)
+	frame := m.frame(120, 30)
+	for _, want := range []string{surface, "›●★", "Пинг ↑", "Выбранный сервер", "pl.example", "█", "l RU/EN"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if fi, ok := m.selected(); !ok || fi != 2 || m.connected != st || m.query != "поль" || !m.onlyFav || !m.sortPing || m.rxHistory[19] != 123 {
+		t.Fatal("resizing changed session or list state")
+	}
+	for _, key := range []tuiEvent{{key: keyText, r: 'q'}, {key: keyEsc}} {
+		if !m.handleKey(key) || m.connected != st {
+			t.Fatal("quitting should leave the connection alone")
+		}
+	}
+	typeText(m, "/dв")
+	if m.query != "польdв" {
+		t.Fatal("search should preserve text in both keyboard layouts")
+	}
+}
+
+func TestWindowFrames(t *testing.T) {
+	m := testTUI()
+	const label = "Москва 👨‍👩‍👧‍👦 東京\r\n\x1b[2J\x1b]0;title\a"
+	m.servers[3].Name, m.idx = label, 3
+	m.connected = &bridge.Status{Mode: "tun", ServerID: "us-1", ServerName: label}
+	m.subs = []incydb.Subscription{{Upload: 5 << 30, Total: 50 << 30, Expire: 1}}
+	m.routingList = []routingEntry{{Name: "Правила сервера"}, {ID: "work", Name: label}}
+	m.speedOK = true
+	row := regexp.MustCompile(`\x1b\[[0-9]+;1H`)
+	for _, size := range [][2]int{{25, 6}, {26, 8}, {36, 10}, {36, 17}, {75, 16}, {94, 20}, {95, 19}, {95, 20}, {120, 30}, {160, 40}} {
+		w, h := size[0], size[1]
+		for mode := range 5 {
+			m.search, m.confirmInstall, m.pickRouting = mode == 1, mode == 2, mode == 3
+			m.apps = nil
+			if mode == 4 {
+				m.apps = &appPicker{view: []string{label + ".exe"}, search: true}
+			}
+			scroll := m.scroll
+			f := m.frame(w, h)
+			if mode > 1 && m.scroll != scroll {
+				t.Fatal("dialog changed the underlying list position")
+			}
+			if strings.ContainsAny(f, "\r\n\a") || strings.Contains(f, "\x1b[2J") || strings.Contains(f, "\x1b]") {
+				t.Fatal("control characters in frame")
+			}
+			lines := row.Split(f, -1)[1:]
+			if len(lines) != h || !strings.Contains(f, "Enter") || mode > 1 && !strings.Contains(f, "Esc") {
+				t.Fatalf("%dx%d, mode %d: missing rows or actions", w, h, mode)
+			}
+			for y, line := range lines {
+				if width := uniseg.StringWidth(plainText(line)); width != w-1 {
+					t.Fatalf("%dx%d, mode %d: row %d takes %d cells", w, h, mode, y, width)
+				}
+			}
+			if mode == 0 && strings.Contains(f, "Соединение") != (w >= 95 && h >= 20) {
+				t.Fatalf("sidebar at %dx%d", w, h)
+			}
+			if mode > 1 && w >= 120 && !strings.Contains(f, dim) {
+				t.Fatal("dialog missing dimmed background")
+			}
+		}
+	}
+}
+
+func TestDialogEdges(t *testing.T) {
+	left, right := line(body, "а👨‍👩‍👧‍👦123東京б").behind(11, 2, 7)
+	if left != "а " || right != " 京б" {
+		t.Fatalf("wide graphemes at dialog edges: %q %q", left, right)
+	}
+}

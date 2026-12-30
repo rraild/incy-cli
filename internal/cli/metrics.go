@@ -126,57 +126,92 @@ func (m *tuiModel) subscriptionFor() *incydb.Subscription {
 	return nil
 }
 
-// quotaInfo builds the traffic and expiry summary shown under the list.
-// The warning flag is set when the quota is exhausted or the expiry passed.
-func (m *tuiModel) quotaInfo() (string, bool) {
+type quota struct {
+	traffic, expiry string
+	used, total     int64
+	warn            bool
+}
+
+func (m *tuiModel) quota() quota {
 	s := m.subscriptionFor()
-	if s == nil || s.Upload == 0 && s.Download == 0 && s.Total == 0 && s.Expire == 0 {
-		return "", false
+	if s == nil {
+		return quota{}
 	}
-	used := s.Upload + s.Download
-	warn := false
-	var parts []string
+	q := quota{used: s.Upload + s.Download, total: s.Total}
 	switch {
 	case s.Total > 0:
-		pct := float64(used) / float64(s.Total) * 100
-		parts = append(parts, fmt.Sprintf(m.tr("Трафик %s / %s (%.0f%%)", "Traffic %s / %s (%.0f%%)"), formatBytes(used), formatBytes(s.Total), pct))
-		if used >= s.Total {
-			warn = true
-		}
-	case used > 0:
-		parts = append(parts, m.tr("Трафик ", "Traffic ")+formatBytes(used))
+		pct := float64(q.used) / float64(s.Total) * 100
+		q.traffic = fmt.Sprintf(m.tr("Трафик %s / %s (%.0f%%)", "Traffic %s / %s (%.0f%%)"), formatBytes(q.used), formatBytes(s.Total), pct)
+		q.warn = q.used >= s.Total
+	case q.used > 0:
+		q.traffic = m.tr("Трафик ", "Traffic ") + formatBytes(q.used)
 	}
 	if s.Expire > 0 {
 		now := m.currentTime()
 		exp := expiryTime(s.Expire)
 		left := exp.Sub(now)
 		if left <= 0 {
-			parts = append(parts, m.tr("срок истёк ", "expired ")+exp.Format("02.01.2006"))
-			warn = true
+			q.expiry = m.tr("срок истёк ", "expired ") + exp.Format("02.01.2006")
+			q.warn = true
 		} else {
 			date := m.tr("до ", "until ") + exp.Format("02.01.2006")
 			if days := int(left / (24 * time.Hour)); days > 0 {
 				date += fmt.Sprintf(m.tr(" (%d дн.)", " (%dd)"), days)
 			}
-			parts = append(parts, date)
+			q.expiry = date
 		}
 	}
-	return strings.Join(parts, " · "), warn
+	return q
+}
+
+func (q quota) text() string {
+	if q.traffic != "" && q.expiry != "" {
+		return q.traffic + " · " + q.expiry
+	}
+	return q.traffic + q.expiry
+}
+
+func (m *tuiModel) quotaInfo() (string, bool) {
+	q := m.quota()
+	return q.text(), q.warn
+}
+
+// Each column in the two miniature graphs represents one sampling interval.
+type rateSeries [20]float64
+
+func (s *rateSeries) push(v float64) {
+	copy(s[:], s[1:])
+	s[len(s)-1] = v
+}
+
+func (m *tuiModel) resetSpeed() {
+	m.speedOK, m.prevBytes = false, false
+	m.speedIn, m.speedOut = 0, 0
+	m.rxHistory, m.txHistory = rateSeries{}, rateSeries{}
+}
+
+// A server switch can complete between samples without an offline tick.
+func (m *tuiModel) updateConnection(st *bridge.Status) bool {
+	prev := m.connected
+	m.connected = st
+	changed := (prev == nil) != (st == nil)
+	if prev != nil && st != nil {
+		changed = prev.ServerID != st.ServerID || prev.Mode != st.Mode || prev.PID != st.PID ||
+			prev.StartedAt != st.StartedAt || prev.Token != st.Token
+	}
+	if changed {
+		m.resetSpeed()
+	}
+	return changed
 }
 
 // sampleSpeed refreshes the tunnel rates from the adapter's byte counters.
 // It reports whether the TUI should repaint: while connected it returns true
 // on every tick so the speed and uptime stay live.
 func (m *tuiModel) sampleSpeed() bool {
-	if m.connected == nil {
-		m.speedOK, m.prevBytes = false, false
-		m.speedIn, m.speedOut = 0, 0
-		return false
-	}
-	if !strings.EqualFold(m.connected.Mode, "tun") {
-		m.speedOK, m.prevBytes = false, false
-		m.speedIn, m.speedOut = 0, 0
-		return true
+	if m.connected == nil || !strings.EqualFold(m.connected.Mode, "tun") {
+		m.resetSpeed()
+		return m.connected != nil
 	}
 	fn := m.bytesOf
 	if fn == nil {
@@ -185,23 +220,20 @@ func (m *tuiModel) sampleSpeed() bool {
 	rx, tx, ok := fn(bridge.TUNName)
 	now := m.currentTime()
 	if !ok {
-		m.speedOK, m.prevBytes = false, false
-		m.speedIn, m.speedOut = 0, 0
+		m.resetSpeed()
 		return true
 	}
-	m.speedOK = true
-	if m.prevBytes && now.After(m.speedAt) {
-		if rx >= m.speedPrevIn && tx >= m.speedPrevOut {
-			dt := now.Sub(m.speedAt).Seconds()
-			m.speedIn = float64(rx-m.speedPrevIn) / dt
-			m.speedOut = float64(tx-m.speedPrevOut) / dt
-		} else {
-			// Adapter recreated: counters restarted.
-			m.speedIn, m.speedOut = 0, 0
-		}
+	if m.prevBytes && now.After(m.speedAt) && rx >= m.speedPrevIn && tx >= m.speedPrevOut {
+		dt := now.Sub(m.speedAt).Seconds()
+		m.speedIn = float64(rx-m.speedPrevIn) / dt
+		m.speedOut = float64(tx-m.speedPrevOut) / dt
+		m.rxHistory.push(m.speedIn)
+		m.txHistory.push(m.speedOut)
 	} else {
-		m.speedIn, m.speedOut = 0, 0
+		// First reading, or the adapter was recreated.
+		m.resetSpeed()
 	}
+	m.speedOK = true
 	m.speedPrevIn, m.speedPrevOut = rx, tx
 	m.speedAt, m.prevBytes = now, true
 	return true

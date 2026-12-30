@@ -27,8 +27,9 @@ func (m *tuiModel) refreshStatus() bool {
 	st := bridge.ReadStatus()
 	gui := m.tun && bridge.AdapterUp("tun_incy")
 	missing := st != nil && st.Mode == "tun" && !bridge.TUNReady()
-	changed := installed != m.serviceReady || gui != m.gui || missing != m.missingRoutes || (st == nil) != (m.connected == nil) || st != nil && m.connected != nil && (st.Token != m.connected.Token || st.PID != m.connected.PID)
-	m.connected, m.gui, m.missingRoutes = st, gui, missing
+	newSession := m.updateConnection(st)
+	changed := installed != m.serviceReady || gui != m.gui || missing != m.missingRoutes || newSession
+	m.gui, m.missingRoutes = gui, missing
 	m.serviceReady = installed
 	if !m.canManageService() {
 		m.confirmInstall = false

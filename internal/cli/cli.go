@@ -172,10 +172,13 @@ TUI: arrows to move, Enter to connect / switch / disconnect, p to ping,
      r to reload, q or Esc to quit and leave the connection running.
      / search, f favorite, v only favorites, s sort by ping,
      t routing profile (also changes the selection in INCY Desktop).
-     l switch language (RU/EN), a Per App Proxy: ←/→ processes, installed, path;
+     l switch language (RU/EN), i install the Windows service or refresh its profiles.
+     a Per App Proxy: ←/→ processes, installed, path;
      e toggle, Space select, m name/path, + manual, Enter save.
      Shortcuts also work on a Russian keyboard layout outside text fields.
-     While connected: live TUN speed, uptime, and subscription traffic/expiry.
+     At 95 columns by 20 rows or larger, the Desktop view shows panels for
+     the connection, selected server and available subscription details.
+     Windows TUN shows live speeds and graphs next to the server list.
 Subscriptions: sub refresh --dry-run downloads and previews changes on a copy.
      --replace-groups permits removing Desktop balancers; --allow-partial
      permits skipping invalid or unsupported links. Both are opt-in.

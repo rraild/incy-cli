@@ -49,6 +49,7 @@ func (m *tuiModel) openRoutingPicker() {
 		return
 	}
 	m.loadRouting()
+	m.msg = ""
 	if m.routingErr {
 		m.msg = m.tr("Профиль INCY: выбери другой или обнови профиль в Desktop", "Choose another INCY profile or refresh it in Desktop")
 	}

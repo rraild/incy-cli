@@ -328,25 +328,44 @@ func appTail(s string, width int) string {
 	return ""
 }
 
-func (p *appPicker) tabs(w int) string {
+func (p *appPicker) tabs(w int) uiLine {
 	full := []string{p.tr("Все процессы", "All processes"), p.tr("Установленные приложения", "Installed apps"), p.tr("Ввести путь", "Enter path")}
 	short := []string{p.tr("Процессы", "Processes"), p.tr("Приложения", "Installed"), p.tr("Путь", "Path")}
-	for _, labels := range [][]string{full, short} {
+	for i, labels := range [][]string{full, short} {
+		sep := "  ·  "
+		if i == 1 {
+			sep = "  "
+		}
 		labels[p.tab] = "[" + labels[p.tab] + "]"
-		s := " ← " + strings.Join(labels, "  ·  ") + " →"
-		if uniseg.StringWidth(s) <= w {
-			return s
+		if uniseg.StringWidth(" ← "+strings.Join(labels, sep)+" →") <= w {
+			row := line(muted, " ← ")
+			for i, label := range labels {
+				if i > 0 {
+					row = append(row, span{border, sep})
+				}
+				style := muted
+				if appTab(i) == p.tab {
+					style = accent
+				}
+				row = append(row, span{style, label})
+			}
+			return append(row, span{muted, " →"})
 		}
 	}
-	return fmt.Sprintf(" ← %d/3 %s →", p.tab+1, short[p.tab])
+	return line(accent, fmt.Sprintf(" ← %d/3 %s →", p.tab+1, short[p.tab]))
 }
 
-func (p *appPicker) draw(draw func(string, string), w, h int) {
+func (p *appPicker) rows(w, h int, framed bool) uiRows {
+	var out uiRows
+	draw := out.draw
 	style := muted
 	if p.draft.Enabled {
 		style = green
 	}
 	summary := p.appSummary(p.draft)
+	if framed {
+		summary = strings.TrimPrefix(summary, "Per App Proxy · ")
+	}
 	if uniseg.StringWidth(summary) >= w {
 		state := p.tr("выкл", "off")
 		if p.draft.Enabled {
@@ -364,22 +383,30 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 		}
 	}
 	draw(style, " "+summary)
-	draw(accent, p.tabs(w))
+	out = append(out, p.tabs(w))
 	if p.tab == pathTab {
 		label := p.tr(" Имя или путь: ", " Name or path: ")
 		draw(selected, label+appTail(p.input, w-uniseg.StringWidth(label)-1)+"▏")
 		draw(warning, " "+p.msg)
-		draw(muted, p.tr(" Tab дополнить · / в конце — папка", " Tab complete · end folders with /"))
-		if w < 31 {
-			draw(accent, p.tr(" Enter OK  Esc назад", " Enter OK  Esc back"))
+		if w >= 35 {
+			draw(muted, p.tr(" Tab дополнить · / в конце — папка", " Tab complete · end folders with /"))
 		} else {
-			draw(accent, p.tr(" Enter добавить  Esc назад", " Enter add  Esc back"))
+			draw(muted, p.tr(" Tab дополнить путь", " Tab complete path"))
 		}
-		return
+		if w < 31 {
+			out = append(out, keyHints(p.tr(" Enter OK  Esc назад", " Enter OK  Esc back"), w))
+		} else {
+			out = append(out, keyHints(p.tr(" Enter добавить  Esc назад", " Enter add  Esc back"), w))
+		}
+		return out
 	}
 	rows := h - 5
+	if rows >= 6 {
+		draw(border, strings.Repeat("─", w))
+		rows--
+	}
 	if (p.search || p.query != "") && rows > 1 {
-		draw(accent, p.searchLine(w))
+		draw(selected, p.searchLine(w))
 		rows--
 	}
 	p.scroll = scrollOffset(p.scroll, p.idx, len(p.view), rows)
@@ -394,7 +421,7 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 			continue
 		}
 		app := p.view[i]
-		mark, style := "[ ]     ", ""
+		mark, markStyle := "[ ]     ", muted
 		if k := p.draft.Index(app); k >= 0 {
 			app = p.draft.Apps[k]
 			mode := p.tr("путь", "path")
@@ -403,10 +430,11 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 			} else if p.draft.Match[app] == "" {
 				mode = p.tr("авто", "auto")
 			}
-			mark, style = "[✓] "+mode, green
+			mark, markStyle = "[✓] "+mode, green
 		}
+		cursor, nameStyle, pathStyle := " ", body, muted
 		if i == p.idx {
-			style = selected
+			cursor, markStyle, nameStyle, pathStyle = "›", selected, selected, selectionDetail
 		}
 		name := filepath.Base(app)
 		if p.tab == installedTab {
@@ -415,15 +443,18 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 		if strings.HasSuffix(app, "/") {
 			name += "/"
 		}
+		row := line(markStyle, cursor+mark+"  ")
 		if w >= 52 && filepath.IsAbs(app) {
 			column := min(30, w/3)
 			parent := filepath.ToSlash(filepath.Dir(strings.TrimSuffix(app, "/")))
 			if p.tab == installedTab {
 				parent = app
 			}
-			name = fit(name, column) + "  " + appTail(parent, w-column-13)
+			row = append(row, span{nameStyle, fit(name, column)}, span{pathStyle, "  " + appTail(parent, w-column-14)})
+		} else {
+			row = append(row, span{nameStyle, name})
 		}
-		draw(style, " "+mark+"  "+name)
+		out = append(out, row)
 	}
 	detail, style := appTail(p.current(), w-1), muted
 	if h == 6 && (p.search || p.query != "") {
@@ -438,8 +469,7 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 	draw(style, " "+detail)
 	if p.search {
 		draw(muted, p.tr(" Поиск по имени или пути", " Search by name or path"))
-		draw(accent, p.tr(" Enter OK  Esc отмена", " Enter OK  Esc cancel"))
-		return
+		return append(out, keyHints(p.tr(" Enter OK  Esc отмена", " Enter OK  Esc cancel"), w))
 	}
 	controls := p.tr(" e вкл/выкл  Space выбрать  m имя/путь  / поиск  + добавить", " e toggle  Space select  m name/path  / search  + add")
 	actions := p.tr(" Enter сохранить  Esc отмена  r обновить  v выбранные  l RU/EN", " Enter save  Esc cancel  r refresh  v selected  l RU/EN")
@@ -449,10 +479,12 @@ func (p *appPicker) draw(draw func(string, string), w, h int) {
 	}
 	if w < 43 {
 		controls = p.tr(" e вкл/выкл  Space ✓", " e toggle  Space ✓")
+		if w >= 30 {
+			controls += p.tr("  / поиск", "  / search")
+		}
 		actions = p.tr(" Enter OK  Esc назад", " Enter OK  Esc back")
 	}
-	draw(muted, controls)
-	draw(accent, actions)
+	return append(out, keyHints(controls, w), keyHints(actions, w))
 }
 
 func (p *appPicker) searchLine(w int) string {

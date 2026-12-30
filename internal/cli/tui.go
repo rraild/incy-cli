@@ -45,6 +45,7 @@ type tuiModel struct {
 	apps                       *appPicker
 
 	speedIn, speedOut         float64 // bytes per second through the TUN adapter
+	rxHistory, txHistory      rateSeries
 	speedOK                   bool
 	speedPrevIn, speedPrevOut uint64
 	speedAt                   time.Time

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -60,28 +59,21 @@ func (m *mobileView) serverRow() (mobileServer, bool) {
 }
 
 func (m *mobileView) frame(width, height int) string {
-	var b strings.Builder
+	var out uiRows
 	w := max(1, width-1)
-	line := 0
-	draw := func(color, text string) {
-		if line >= height {
-			return
-		}
-		line++
-		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[2K%s%s%s", line, color, fit(text, w), reset)
-	}
+	draw := out.draw
 	if height < 6 || w < 24 {
 		draw(warning, m.tr(" INCY · q выход", " INCY · q quit"))
-		return b.String() + "\x1b[J"
+		return out.frame(w, height)
 	}
-	state, color := m.vpn.state, accent
+	state, color := m.vpn.state, muted
 	if state == "Connected" {
-		color = green
+		state, color = "● "+state, green
 	}
 	if state == "" {
 		state, color = m.tr("Нет профиля", "No profile"), warning
 	}
-	draw(color, fmt.Sprintf(m.tr(" INCY mobile · %s · Серверов: %d · * выбран", " INCY mobile · %s · Servers: %d · * selected"), state, len(m.catalog)))
+	out = append(out, uiLine{{accent, " INCY mobile  "}, {color, state}, {muted, fmt.Sprintf(m.tr("   Серверов: %d · * выбран", "   Servers: %d · * selected"), len(m.catalog))}})
 	traffic := m.tr(" Системный VPN macOS", " macOS system VPN")
 	if m.vpn.stats {
 		traffic = " ↓ " + formatBytes(m.vpn.in) + "   ↑ " + formatBytes(m.vpn.out)
@@ -103,10 +95,11 @@ func (m *mobileView) frame(width, height int) string {
 				style = accent
 			}
 		}
+		cursor := "  "
 		if i == m.row {
-			style = selected
+			style, cursor = selected, "› "
 		}
-		draw(style, "  "+text)
+		draw(style, cursor+text)
 	}
 	action := m.tr("подключить VPN", "connect VPN")
 	if s, ok := m.serverRow(); ok {
@@ -126,14 +119,16 @@ func (m *mobileView) frame(width, height int) string {
 	default:
 		draw(accent, " Enter: "+action)
 	}
+	var hints string
 	if m.confirm {
-		draw(muted, m.tr(" Esc отмена · q выход", " Esc cancel · q quit"))
+		hints = m.tr(" Esc отмена  q выход", " Esc cancel  q quit")
 	} else if w < 54 {
-		draw(muted, m.tr(" q выход  l RU/EN  ↑↓", " q quit  l RU/EN  ↑↓"))
+		hints = m.tr(" q выход  l RU/EN  ↑↓", " q quit  l RU/EN  ↑↓")
 	} else {
-		draw(muted, m.tr(" q выход · o INCY · r обновить · ↑↓ выбор · l RU/EN", " q quit · o INCY · r refresh · ↑↓ move · l RU/EN"))
+		hints = m.tr(" q выход  o INCY  r обновить  ↑↓ выбор  l RU/EN", " q quit  o INCY  r refresh  ↑↓ move  l RU/EN")
 	}
-	return b.String() + "\x1b[J"
+	out = append(out, keyHints(hints, w))
+	return out.frame(w, height)
 }
 
 func (m *mobileView) openApp(run mobileRunner) {
